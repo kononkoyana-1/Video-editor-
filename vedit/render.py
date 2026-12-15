@@ -25,7 +25,7 @@ from .media import probe, snap_fps
 FADE = 0.012  # микро-фейд звука на каждом стыке — убирает щелчки
 LOUDNESS_TOLERANCE = 1.0  # LU: промах больше — звук пересобирается
 FONTS_DIR = Path(__file__).resolve().parent.parent / "fonts"
-DEFAULT_ENCODE = {"codec": "libx264", "profile": "high", "preset": "medium", "crf": 18,
+DEFAULT_ENCODE = {"codec": "libx264", "profile": "high", "preset": "faster", "crf": 18,
                   "pix_fmt": "yuv420p", "faststart": True}
 DEFAULT_AUDIO_ENC = {"codec": "aac", "rate": 48000, "bitrate": "192k"}
 

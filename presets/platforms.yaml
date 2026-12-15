@@ -34,7 +34,8 @@
 
 defaults:
   subs_gap: 0.02          # зазор между нижней зоной и низом субтитров, доля высоты
-  video: {codec: libx264, profile: high, preset: medium, crf: 18, maxrate: 12M, bufsize: 24M,
+  # preset faster: на живом видео 47 с 1080×1920 — 34 с против 49 у medium, SSIM 0.9954 против 0.9959
+  video: {codec: libx264, profile: high, preset: faster, crf: 18, maxrate: 12M, bufsize: 24M,
           pix_fmt: yuv420p, faststart: true}
   audio: {codec: aac, rate: 48000, bitrate: 192k}
   loudness: {I: -14, TP: -1}

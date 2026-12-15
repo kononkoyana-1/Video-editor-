@@ -86,19 +86,25 @@ def load_envelope(path: str | Path) -> Envelope | None:
 
 # ---------- границы клипов ----------
 
-def _neighbours(words: list[dict], start: float, end: float) -> tuple[float, float]:
-    """Середины слов, соседних с клипом: дальше них границу двигать нельзя."""
+def _neighbours(words: list[dict], start: float, end: float,
+                dropped: set[int] | frozenset = frozenset()) -> tuple[float, float]:
+    """Середины слов, соседних с клипом: дальше них границу двигать нельзя. Соседнее слово вырезано
+    (--drop, паразит) — нельзя заходить в него вовсе: граница не дальше его края (живое видео: вырезанное
+    «то» возвращалось, когда начало куска тянулось к началу звука)."""
     before = [w for w in words if (w["start"] + w["end"]) / 2 < start]
     after = [w for w in words if (w["start"] + w["end"]) / 2 > end]
-    lo = max(((w["start"] + w["end"]) / 2 for w in before[-1:]), default=0.0)
-    hi = min(((w["start"] + w["end"]) / 2 for w in after[:1]), default=float("inf"))
+    lo = max(((w["end"] if w["i"] in dropped else (w["start"] + w["end"]) / 2) for w in before[-1:]),
+             default=0.0)
+    hi = min(((w["start"] if w["i"] in dropped else (w["start"] + w["end"]) / 2) for w in after[:1]),
+             default=float("inf"))
     return lo, hi
 
 
 def refine_clip(start: float, end: float, env: Envelope, words: list[dict],
-                pad: float, max_gap: float) -> list[tuple[float, float]]:
+                pad: float, max_gap: float, dropped: set[int] | frozenset = frozenset()
+                ) -> list[tuple[float, float]]:
     """Один клип → уточнённые куски (тишина внутри длиннее max_gap вырезается)."""
-    lo_lim, hi_lim = _neighbours(words, start, end)
+    lo_lim, hi_lim = _neighbours(words, start, end, dropped)
     i, j = env.idx(start), env.idx(end)
     if j <= i:
         return [(start, end)]
@@ -148,7 +154,8 @@ def refine_plan(plan: dict, transcripts: dict[str, dict], envelopes: dict[str, E
         if c.get("keep") or env is None or not len(env.db) or c["src"] in noisy:
             out.append(c)
             continue
-        parts = refine_clip(c["start"], c["end"], env, transcripts[c["src"]]["words"], pad, max_gap)
+        parts = refine_clip(c["start"], c["end"], env, transcripts[c["src"]]["words"], pad, max_gap,
+                            set(plan.get("dropped", {}).get(c["src"], [])))
         splits += len(parts) - 1
         changed += parts != [(c["start"], c["end"])]
         for s, e in parts:

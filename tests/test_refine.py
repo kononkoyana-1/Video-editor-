@@ -165,3 +165,11 @@ def test_envelope_none_without_audio(tmp_path):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=1", str(v)], check=True)
     assert load_envelope(v) is None
     assert isinstance(make_envelope(np.zeros(10, np.float32)), Envelope)
+
+
+def test_boundary_does_not_reach_into_dropped_word():
+    """Начало куска на звучании тянется назад к началу звука — но не внутрь вырезанного слова."""
+    from vedit.refine import _neighbours
+    words = [W(0, "то", 1.0, 1.4), W(1, "в", 1.45, 1.8)]
+    assert _neighbours(words, 1.45, 1.8) == (1.2, float("inf"))
+    assert _neighbours(words, 1.45, 1.8, {0}) == (1.4, float("inf"))
