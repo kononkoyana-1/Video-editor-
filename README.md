@@ -6,8 +6,10 @@
 **Сейчас умеет:** расшифровка речи с таймкодами каждого слова, вырезка пауз и слов-паразитов,
 выбор дублей и сборка истории из нескольких видео, субтитры с подсветкой текущего слова
 (стили для Reels/TikTok, записи экрана и YouTube), обработка голоса (шумоподавление, выравнивание
-фраз, эквалайзер, компрессия, громкость −14 LUFS для соцсетей), рендер в 9:16 или 16:9.
-Дальше — цвет, кадрирование: см. [docs/ROADMAP.md](docs/ROADMAP.md).
+фраз, эквалайзер, компрессия, громкость −14 LUFS для соцсетей), свет и цвет (автоэкспозиция, баланс
+белого, стили), кадрирование горизонтального видео в 9:16 по лицу (плавно, без дёрганья), запись экрана
+с головой в круге или полосой снизу, плавные зумы на словах-акцентах, рендер в 9:16 или 16:9.
+Дальше — пресеты платформ: см. [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Как пользоваться
 
@@ -27,7 +29,7 @@
 
 ## Установка (локально или в новой среде)
 
-Нужны Python 3.10+ и ffmpeg.
+Нужны Python 3.10+ и ffmpeg; в Linux без графики для MediaPipe — `libegl1` (`apt-get install -y libegl1 libgles2`).
 ```
 pip install -e '.[dev]'
 python3 -m pytest -q
@@ -41,8 +43,9 @@ python3 -m pytest -q
 | `vedit transcribe <видео или звук…>` | расшифровка → `work/<имя>.json`; галлюцинации Whisper на тишине выбрасываются |
 | `vedit text <json…>` | расшифровка для чтения: паразиты и паузы помечены |
 | `vedit plan <json…> -o plan.json [--select …] [--drop …]` | что остаётся в ролике и в каком порядке; границы уточняются по громкости (`--no-refine` — нет) |
-| `vedit subs plan.json -o subs.ass [--style reels\|screen\|youtube] [--fix тег:N=Текст]` | субтитры + текст для вычитки |
-| `vedit render plan.json -o out.mp4 [--width --height --fps] [--subs subs.ass] [--audio voice\|screen\|raw] [--denoise off\|light\|strong] [--look auto\|off\|natural\|warm\|cool\|contrast\|soft] [--look-wb 0…1]` | сборка: субтитры, звук, свет и цвет |
+| `vedit subs plan.json -o subs.ass [--style reels\|screen\|youtube] [--fix тег:N=Текст] [--layout …]` | субтитры + текст для вычитки |
+| `vedit render plan.json -o out.mp4 [--width --height --fps] [--subs subs.ass] [--audio voice\|screen\|raw] [--denoise off\|light\|strong] [--look auto\|off\|natural\|warm\|cool\|contrast\|soft] [--look-wb 0…1] [--reframe auto\|center\|off] [--layout pip\|pip-full\|split\|screen --screen файл \| --camera файл] [--zoom тег:N[=punch\|soft\|snap]]` | сборка: субтитры, звук, свет и цвет, кадрирование, раскладка, зумы |
+| `vedit frame <видео…> [--preview out.png]` | лица: сколько людей, где, какого размера, когда пропадают; предпросмотр окна 9:16 |
 | `vedit look <видео…> [--preview out.png --styles natural,warm]` | свет и цвет: экспозиция, пересвет, баланс белого, поправка; предпросмотр «до / после» |
 | `vedit loudness <файл…>` | громкость: LUFS, истинный пик, разброс |
 | `vedit auto <проект>` | всё сразу, по умолчанию |

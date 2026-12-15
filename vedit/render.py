@@ -43,8 +43,9 @@ def clip_cmd(src: str, start: float, dur: float, width: int, height: int, fps: i
     # обрезается по центру (--reframe center); иначе — вписывается с полями.
     look = f"{look}," if look else ""
     if cover:
-        geom = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},{look}")
+        # сначала обрезать, потом уменьшать: иначе 16:9 раздувается до 3413×1920 — втрое дольше
+        geom = (f"crop='min(iw,ih*{width}/{height})':'min(ih,iw*{height}/{width})',"
+                f"scale={width}:{height},{look}")
     else:
         geom = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,{look}"
                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,")
