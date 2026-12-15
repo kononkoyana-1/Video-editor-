@@ -425,14 +425,16 @@ def lut_filter(cube: str | Path, mask: dict | None = None, width: int = 1080) ->
     lut = f"lut3d=file={cube}:interp=tetrahedral"
     if not mask:
         return lut
-    sigma = max(2.0, width * mask["sigma_pct"] / 100)
+    # маска размытая — считаем её в ¼ разрешения и растягиваем обратно (в разы быстрее)
+    sigma = max(1.0, width * mask["sigma_pct"] / 100 / 4)
     lo, hi = (round(v * 255) for v in mask["range"])
     ramp = f"clip((val-{lo})*255/{hi - lo}\\,0\\,255)"
     y = "0.2126:0.7152:0.0722:0"
     return (f"format=gbrp,split=3[lk_a][lk_o][lk_m];[lk_a]{lut}[lk_c];"
-            f"[lk_m]colorchannelmixer={y}:{y}:{y},gblur=sigma={sigma:.1f},"
-            f"lutrgb=r='{ramp}':g='{ramp}':b='{ramp}',gblur=sigma={sigma / 2:.1f}[lk_k];"
-            f"[lk_c][lk_o][lk_k]maskedmerge")
+            f"[lk_m]scale=iw/4:ih/4:flags=area,colorchannelmixer={y}:{y}:{y},gblur=sigma={sigma:.1f},"
+            f"lutrgb=r='{ramp}':g='{ramp}':b='{ramp}',gblur=sigma={sigma / 2:.1f}[lk_s];"
+            f"[lk_s][lk_o]scale2ref=flags=bilinear[lk_k][lk_o2];"
+            f"[lk_c][lk_o2][lk_k]maskedmerge")
 
 
 def resolve_style(look: str, presets: dict | None = None) -> tuple[str | None, dict]:
@@ -462,6 +464,10 @@ def prepare_luts(sources: dict[str, str], look: str, out_dir: str | Path,
     luts = {}
     for tag in sources:
         if corr[tag]["skip"]:
+            continue
+        c = corr[tag]
+        if not (c["ev"] or c["cast"] or c["tint"] or style):
+            c["skip"] = "nothing to fix"  # нечего править — фильтр не ставим, рендер не дольше
             continue
         cube = write_cube(Path(out_dir) / f"look_{len(luts):02d}.cube",
                           build_lut(corr[tag], style, presets["correction"]), title=f"{tag} {name}")

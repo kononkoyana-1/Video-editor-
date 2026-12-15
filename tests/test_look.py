@@ -223,3 +223,19 @@ def test_black_borders_ignored():
     assert lk.frame_stats(img)["crushed_pct"] == 0
     night = np.full((50, 50, 3), 0.01, np.float32)
     assert lk.trim_borders(night).shape == night.shape
+
+
+def test_render_applies_look_and_screen_turns_it_off(clips, tmp_path):
+    from vedit.render import render
+    src = tmp_path / "dark.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(clips["shifted"]), "-f", "lavfi",
+                    "-i", "sine=f=300:d=2", "-c:v", "copy", "-c:a", "aac", "-shortest", str(src)], check=True)
+    plan = {"sources": {"a": str(src)}, "clips": [{"src": "a", "start": 0.0, "end": 1.5}]}
+    r = render(plan, tmp_path / "auto.mp4", audio="raw")
+    assert r["look"]["look"] == "natural"
+    corr = r["look"]["sources"]["a"]["correction"]
+    assert corr["ev"] > 0 and corr["cast"] < 0
+    before, after = lk.analyze(src, n=3), lk.analyze(tmp_path / "auto.mp4", n=3)
+    assert after["ev"] > before["ev"] + 0.3 and after["cast"] < before["cast"]
+    assert render(plan, tmp_path / "scr.mp4", audio="screen")["look"] == {"look": "off"}
+    assert render(plan, tmp_path / "w.mp4", audio="raw", look="warm")["look"]["look"] == "warm"
