@@ -1,0 +1,185 @@
+"""Субтитры: слова из расшифровки → время в готовом ролике → группы по 1–N слов → ASS.
+
+Время берётся из той же сетки кусков, по которой режет render, — поэтому субтитры
+совпадают с речью до кадра. Исправления распознавания (--fix) не трогают расшифровку.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+from .plan import find_fillers, load_fillers
+from .render import timeline
+from .transcribe import load
+
+STYLES = Path(__file__).resolve().parent.parent / "presets" / "subtitles.yaml"
+SENTENCE_END = re.compile(r"[.?!…]+[»\"')]*$")
+CLAUSE_END = re.compile(r"[,;:—]+[»\"')]*$")
+STRIP = re.compile(r"[.,;:…«»\"()\[\]—–]")
+GAP_BREAK = 0.5   # пауза в результате, после которой начинается новая группа
+HOLD = 0.25       # сколько держать группу после последнего слова, если дальше тишина
+
+
+def load_style(name: str, path: str | Path = STYLES) -> dict:
+    styles = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    if name not in styles:
+        raise ValueError(f"нет стиля «{name}»; есть {sorted(styles)}")
+    return styles[name]
+
+
+def default_style(width: int, height: int) -> str:
+    return "reels" if height > width else "youtube"
+
+
+def parse_fixes(items: list[str]) -> dict[str, dict[int, str]]:
+    """['take1:5=Привет', 'take1:7-8=монтаж видео', 'take1:9='] → {тег: {индекс: текст}}.
+
+    Для диапазона весь текст получает первое слово, остальные скрываются; пустой текст — скрыть.
+    """
+    out: dict[str, dict[int, str]] = {}
+    for item in items:
+        ref, text = item.split("=", 1)
+        tag, ids = ref.rsplit(":", 1)
+        a, _, b = ids.partition("-")
+        rng = range(int(a), int(b or a) + 1)
+        for k, i in enumerate(rng):
+            out.setdefault(tag, {})[i] = text.strip() if k == 0 else ""
+    return out
+
+
+def output_words(plan: dict, fps: int, fixes: dict[str, dict[int, str]] | None = None,
+                 transcripts: dict[str, dict] | None = None) -> list[dict]:
+    """Слова, попавшие в ролик, со временем в ролике. «Э/эм» не показываются никогда."""
+    fixes = fixes or {}
+    if transcripts is None and "transcripts" not in plan:
+        raise ValueError("в плане нет ссылок на расшифровки — пересоздайте его командой vedit plan")
+    transcripts = transcripts or {tag: load(p) for tag, p in plan["transcripts"].items()}
+    fillers = load_fillers()
+    hidden = {tag: {i for f in find_fillers(t["words"], fillers) if f["kind"] == "always"
+                    for i in f["ids"]} for tag, t in transcripts.items()}
+
+    words = []
+    for tag, s, d, pos in timeline(plan, fps):
+        e = s + d
+        for w in transcripts[tag]["words"]:
+            mid = (w["start"] + w["end"]) / 2
+            if not s <= mid < e or w["i"] in hidden[tag]:
+                continue
+            text = fixes.get(tag, {}).get(w["i"], w["w"])
+            if not text:
+                continue
+            words.append({
+                "src": tag, "i": w["i"], "text": text,
+                "start": round(pos + max(w["start"], s) - s, 3),
+                "end": round(pos + min(w["end"], e) - s, 3),
+            })
+    words.sort(key=lambda w: w["start"])
+    return words
+
+
+def _clean(text: str, style: dict) -> str:
+    text = text.replace("{", "").replace("}", "").replace("\\", "")
+    if style.get("strip_punctuation"):
+        text = STRIP.sub("", text)
+    if style.get("uppercase"):
+        text = text.upper()
+    return text.strip()
+
+
+def group_words(words: list[dict], style: dict) -> list[list[dict]]:
+    groups: list[list[dict]] = []
+    cur: list[dict] = []
+    chars = 0
+    for w in words:
+        n = len(_clean(w["text"], style))
+        if n == 0:
+            continue
+        if cur and (
+            len(cur) >= style["max_words"]
+            or chars + 1 + n > style["max_chars"]
+            or w["start"] - cur[-1]["end"] > GAP_BREAK
+            or SENTENCE_END.search(cur[-1]["text"])
+            or (CLAUSE_END.search(cur[-1]["text"]) and len(cur) >= 2)
+        ):
+            groups.append(cur)
+            cur, chars = [], 0
+        cur.append(w)
+        chars += n + (1 if chars else 0)
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _color(hex_rgb: str, alpha: float = 0.0) -> str:
+    """#RRGGBB → &HAABBGGRR (ASS)."""
+    h = hex_rgb.lstrip("#")
+    return f"&H{round(alpha * 255):02X}{h[4:6]}{h[2:4]}{h[0:2]}".upper()
+
+
+def _ts(t: float) -> str:
+    cs = max(0, round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def build_ass(groups: list[list[dict]], style: dict, width: int, height: int) -> str:
+    k = width / style["ref_width"]
+    box = bool(style.get("box"))
+    back = _color(style["outline_color"], style.get("box_alpha", 0.0)) if box else "&H80000000"
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Main,{style['font']},{round(style['size'] * k)},{_color(style['color'])},{_color(style['color'])},{_color(style['outline_color'], style.get('box_alpha', 0.0) if box else 0.0)},{back},0,0,0,0,100,100,0,0,{3 if box else 1},{round(style['outline'] * k)},{round(style.get('shadow', 0) * k)},2,{round(width * style['margin_h'])},{round(width * style['margin_h'])},{round(height * style['margin_v'])},204
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    hl = _color(style["highlight"]) if style.get("highlight") else None
+    pop = r"{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}" if style.get("pop") else ""
+    lines = []
+    for gi, g in enumerate(groups):
+        g_start = g[0]["start"]
+        nxt = groups[gi + 1][0]["start"] if gi + 1 < len(groups) else None
+        g_end = g[-1]["end"] + HOLD
+        if nxt is not None:
+            g_end = min(g_end, nxt)
+        g_end = max(g_end, g[-1]["end"], g_start + 0.05)
+        texts = [_clean(w["text"], style) for w in g]
+        if not hl:
+            lines.append((g_start, g_end, pop + " ".join(texts)))
+            continue
+        for wi in range(len(g)):
+            start = g_start if wi == 0 else g[wi]["start"]
+            end = g[wi + 1]["start"] if wi + 1 < len(g) else g_end
+            if end - start < 0.01:
+                continue
+            body = " ".join(f"{{\\c{hl}}}{t}{{\\r}}" if j == wi else t for j, t in enumerate(texts))
+            lines.append((start, end, (pop if wi == 0 else "") + body))
+    events = "".join(f"Dialogue: 0,{_ts(a)},{_ts(b)},Main,,0,0,0,,{t}\n" for a, b, t in lines)
+    return header + events
+
+
+def preview(groups: list[list[dict]], style: dict) -> str:
+    """Текст субтитров для вычитки: время, текст, ссылки на слова (для --fix)."""
+    out = []
+    for g in groups:
+        refs = ",".join(f"{w['src']}:{w['i']}" for w in g)
+        out.append(f"{g[0]['start']:6.2f}  {' '.join(_clean(w['text'], style) for w in g):<40} {refs}")
+    return "\n".join(out)
+
+
+def make_subs(plan: dict, out: str | Path, style_name: str | None, width: int, height: int,
+              fps: int, fixes: dict[str, dict[int, str]] | None = None) -> tuple[str, list]:
+    style = load_style(style_name or default_style(width, height))
+    groups = group_words(output_words(plan, fps, fixes), style)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(build_ass(groups, style, width, height), encoding="utf-8")
+    return preview(groups, style), groups

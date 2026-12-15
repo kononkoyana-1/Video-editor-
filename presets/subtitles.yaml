@@ -1,0 +1,58 @@
+# Стили субтитров. Размеры — в пикселях при ширине кадра ref_width; масштабируются под реальный кадр.
+# Цвета — #RRGGBB. margin_v — отступ низа текста от низа кадра, доля высоты.
+# Безопасная зона Reels/TikTok: нижние ~25% кадра закрыты подписью и кнопками, правые ~12% — иконками.
+
+reels:            # говорящая голова, промо: крупно, по 1–3 слова, подсветка текущего слова
+  ref_width: 1080
+  font: Montserrat ExtraBold
+  size: 76
+  uppercase: true
+  strip_punctuation: true   # убирает . , ; : — оставляет ? и !
+  max_words: 3
+  max_chars: 16
+  color: "#FFFFFF"
+  highlight: "#FFE14D"      # текущее слово; null — без подсветки
+  outline: 6
+  outline_color: "#000000"
+  shadow: 0
+  box: false                # true — подложка вместо обводки
+  margin_v: 0.30
+  margin_h: 0.10
+  pop: true                 # группа слов «выпрыгивает» при появлении
+
+screen:           # запись экрана, обучение: спокойнее, фраза целиком, внизу, на подложке
+  ref_width: 1080
+  font: Montserrat ExtraBold
+  size: 54
+  uppercase: false
+  strip_punctuation: false
+  max_words: 7
+  max_chars: 32
+  color: "#FFFFFF"
+  highlight: null
+  outline: 14
+  outline_color: "#000000"
+  box: true
+  box_alpha: 0.35           # прозрачность подложки: 0 — непрозрачная, 1 — невидимая
+  shadow: 0
+  margin_v: 0.27
+  margin_h: 0.08
+  pop: false
+
+youtube:          # горизонтальный 16:9
+  ref_width: 1920
+  font: Montserrat ExtraBold
+  size: 64
+  uppercase: false
+  strip_punctuation: false
+  max_words: 6
+  max_chars: 34
+  color: "#FFFFFF"
+  highlight: "#FFE14D"
+  outline: 5
+  outline_color: "#000000"
+  shadow: 0
+  box: false
+  margin_v: 0.07
+  margin_h: 0.08
+  pop: false

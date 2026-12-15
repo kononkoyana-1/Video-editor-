@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -22,8 +23,8 @@ def _even(x: int) -> int:
     return x - x % 2
 
 
-def _run(cmd: list[str]) -> None:
-    res = subprocess.run(cmd, capture_output=True, text=True)
+def _run(cmd: list[str], cwd: str | None = None) -> None:
+    res = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if res.returncode != 0:
         raise RuntimeError("ffmpeg упал:\n" + " ".join(cmd) + "\n" + res.stderr[-2000:])
 
@@ -50,24 +51,43 @@ def clip_cmd(src: str, start: float, dur: float, width: int, height: int, fps: i
     return cmd
 
 
-def render(plan: dict, out: str | Path, width: int | None = None, height: int | None = None,
-           fps: int | None = None, workers: int | None = None) -> dict:
-    sources = plan["sources"]
-    infos = {tag: probe(path) for tag, path in sources.items()}
+FONTS_DIR = Path(__file__).resolve().parent.parent / "fonts"
+
+
+def output_params(plan: dict, width: int | None = None, height: int | None = None,
+                  fps: int | None = None) -> tuple[int, int, int]:
+    """Размер и fps результата: заданные явно или как у первого куска."""
     if not plan["clips"]:
         raise ValueError("в плане нет ни одного куска")
-    first = infos[plan["clips"][0]["src"]]
-    width = _even(width or first.width)
-    height = _even(height or first.height)
-    fps = fps or snap_fps(first.fps)
+    if width and height and fps:
+        return _even(width), _even(height), fps
+    first = probe(plan["sources"][plan["clips"][0]["src"]])
+    return _even(width or first.width), _even(height or first.height), fps or snap_fps(first.fps)
 
-    # Режем строго по сетке кадров — иначе звук и видео разъедутся на сотнях стыков.
-    jobs = []
+
+def timeline(plan: dict, fps: int) -> list[tuple[str, float, float, float]]:
+    """Куски на сетке кадров: (тег, начало в исходнике, длительность, начало в результате).
+
+    Режем строго по сетке кадров — иначе звук и видео разъедутся на сотнях стыков.
+    Этой же функцией пользуются субтитры, чтобы попасть в слова до кадра.
+    """
+    out, pos = [], 0.0
     for c in plan["clips"]:
         s = round(c["start"] * fps) / fps
         e = round(c["end"] * fps) / fps
         if e - s >= 1 / fps:
-            jobs.append((c["src"], s, e - s))
+            out.append((c["src"], s, e - s, pos))
+            pos += e - s
+    return out
+
+
+def render(plan: dict, out: str | Path, width: int | None = None, height: int | None = None,
+           fps: int | None = None, workers: int | None = None,
+           subs: str | Path | None = None) -> dict:
+    sources = plan["sources"]
+    infos = {tag: probe(path) for tag, path in sources.items()}
+    width, height, fps = output_params(plan, width, height, fps)
+    jobs = timeline(plan, fps)
 
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -75,15 +95,27 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
     with tempfile.TemporaryDirectory(prefix="vedit_") as tmp:
         parts = [str(Path(tmp) / f"clip_{i:04d}.mkv") for i in range(len(jobs))]
         cmds = [clip_cmd(sources[tag], s, d, width, height, fps, infos[tag].has_audio, p)
-                for (tag, s, d), p in zip(jobs, parts)]
+                for (tag, s, d, _), p in zip(jobs, parts)]
         with ThreadPoolExecutor(workers) as pool:
             list(pool.map(_run, cmds))
 
         listing = Path(tmp) / "list.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts), encoding="utf-8")
+        if subs:
+            # Субтитры вжигаются при склейке — видео перекодируется один раз.
+            # Файлы под простыми именами во временной папке: пути с «:» и пробелами
+            # ломают синтаксис фильтров ffmpeg.
+            shutil.copy(subs, Path(tmp) / "subs.ass")
+            (Path(tmp) / "fonts").symlink_to(FONTS_DIR, target_is_directory=True)
+            vf = "subtitles=subs.ass:fontsdir=fonts"
+            video = ["-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                     "-pix_fmt", "yuv420p"]
+        else:
+            video = ["-c:v", "copy"]
         _run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
-              "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
+              *video, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+              str(out.resolve())], cwd=tmp)
 
     result = probe(out)
     return {"output": str(out), "duration": round(result.duration, 2), "width": width,
-            "height": height, "fps": fps, "clips": len(jobs)}
+            "height": height, "fps": fps, "clips": len(jobs), "subtitles": str(subs) if subs else None}

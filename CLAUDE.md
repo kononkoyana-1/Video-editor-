@@ -11,8 +11,9 @@
 Команда `/edit <проект>` → скилл `.claude/skills/video-edit/SKILL.md` (порядок шагов и критерии качества).
 
 ## Где что
-- `vedit/` — Python-пакет: `media` (ffprobe), `transcribe` (Whisper), `plan` (что оставить), `render` (ffmpeg), `cli`.
+- `vedit/` — Python-пакет: `media` (ffprobe), `transcribe` (Whisper), `plan` (что оставить), `subtitles` (ASS), `render` (ffmpeg), `cli`.
 - `presets/fillers_ru.yaml` — слова-паразиты: `always` режутся сами, `contextual` решает Claude.
+- `presets/subtitles.yaml` — стили субтитров; `fonts/` — шрифты для них (только с лицензией OFL или похожей).
 - `projects/<имя>/` — `inputs/` исходники, `prompt.md` задание, `work/` расшифровки и план, `output/` результат. Не коммитится.
 - `docs/ROADMAP.md` — этапы и что дальше.
 

@@ -53,15 +53,26 @@ def cmd_plan(a) -> None:
         drops=parse_drops(a.drop or []), fillers=load_fillers(a.fillers),
         cut_always=not a.keep_fillers, max_gap=a.max_gap, pad=a.pad,
     )
+    plan["transcripts"] = {Path(t).stem: str(Path(t).resolve()) for t in a.transcripts}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
     _dump({"plan": a.out, **plan["stats"]})
 
 
+def cmd_subs(a) -> None:
+    from .render import output_params
+    from .subtitles import make_subs, parse_fixes
+    plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
+    width, height, fps = output_params(plan, a.width, a.height, a.fps)
+    text, groups = make_subs(plan, a.out, a.style, width, height, fps, parse_fixes(a.fix or []))
+    print(text)
+    print(f"\n✓ {a.out}: групп {len(groups)}, кадр {width}×{height}, {fps} fps")
+
+
 def cmd_render(a) -> None:
     from .render import render
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
-    _dump(render(plan, a.out, a.width, a.height, a.fps))
+    _dump(render(plan, a.out, a.width, a.height, a.fps, subs=a.subs))
 
 
 def cmd_auto(a) -> None:
@@ -78,8 +89,11 @@ def cmd_auto(a) -> None:
     cmd_plan(argparse.Namespace(transcripts=transcripts, out=plan_path, select=None, drop=None,
                                 fillers=a.fillers, keep_fillers=False, max_gap=a.max_gap,
                                 pad=a.pad))
+    subs_path = str(work / "subs.ass")
+    cmd_subs(argparse.Namespace(plan=plan_path, out=subs_path, style=None, fix=None,
+                                width=None, height=None, fps=None))
     cmd_render(argparse.Namespace(plan=plan_path, out=str(project / "output" / "draft.mp4"),
-                                  width=None, height=None, fps=None))
+                                  width=None, height=None, fps=None, subs=subs_path))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -123,12 +137,25 @@ def main(argv: list[str] | None = None) -> None:
     gap_args(sp)
     sp.set_defaults(fn=cmd_plan)
 
+    def size_args(sp):
+        sp.add_argument("--width", type=int)
+        sp.add_argument("--height", type=int)
+        sp.add_argument("--fps", type=int)
+
+    sp = sub.add_parser("subs", help="субтитры по плану → .ass + текст для вычитки")
+    sp.add_argument("plan")
+    sp.add_argument("-o", "--out", required=True)
+    sp.add_argument("--style", help="reels | screen | youtube (по умолчанию — по форме кадра)")
+    sp.add_argument("--fix", action="append",
+                    help="исправить слово: тег:5=Текст | тег:5-7=Текст | тег:5= (скрыть)")
+    size_args(sp)
+    sp.set_defaults(fn=cmd_subs)
+
     sp = sub.add_parser("render", help="собрать ролик по плану")
     sp.add_argument("plan")
     sp.add_argument("-o", "--out", required=True)
-    sp.add_argument("--width", type=int)
-    sp.add_argument("--height", type=int)
-    sp.add_argument("--fps", type=int)
+    sp.add_argument("--subs", help="вжечь субтитры из .ass (сделать: vedit subs)")
+    size_args(sp)
     sp.set_defaults(fn=cmd_render)
 
     sp = sub.add_parser("auto", help="черновик проекта целиком, без решений Claude")
