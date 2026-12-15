@@ -31,8 +31,11 @@ def _run(cmd: list[str], cwd: str | None = None) -> str:
 
 
 def clip_cmd(src: str, start: float, dur: float, width: int, height: int, fps: int,
-             has_audio: bool, out: str) -> list[str]:
-    vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+             has_audio: bool, out: str, look: str | None = None) -> list[str]:
+    # Цвет (готовый фильтр из look.prepare_luts) — после уменьшения (меньше пикселей)
+    # и до полей (чёрные поля не красим).
+    look = f"{look}," if look else ""
+    vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,{look}"
           f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
           f"fps={fps},format=yuv420p,setsar=1")
     fade_out = max(dur - FADE, 0)
@@ -85,8 +88,12 @@ def timeline(plan: dict, fps: int) -> list[tuple[str, float, float, float]]:
 def render(plan: dict, out: str | Path, width: int | None = None, height: int | None = None,
            fps: int | None = None, workers: int | None = None,
            subs: str | Path | None = None, audio: str = "voice",
-           denoise: str | None = None) -> dict:
+           denoise: str | None = None, look: str | None = None) -> dict:
     from . import audio as au
+    from .look import prepare_luts
+
+    # Свет и цвет: по умолчанию автокоррекция; для записи экрана (--audio screen) — не трогаем.
+    look = look or ("off" if audio == "screen" else "auto")
 
     preset, target = au.load_preset(audio)
     level = denoise or preset.get("denoise") or "off"
@@ -99,8 +106,14 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
     out.parent.mkdir(parents=True, exist_ok=True)
     workers = workers or max(1, (os.cpu_count() or 2) // 2)
     with tempfile.TemporaryDirectory(prefix="vedit_") as tmp:
+        ranges: dict[str, list[tuple[float, float]]] = {}
+        for tag, s, d, _ in jobs:
+            ranges.setdefault(tag, []).append((s, s + d))
+        luts, look_report = prepare_luts({t: sources[t] for t in ranges}, look, tmp, ranges,
+                                         width=width)
         parts = [str(Path(tmp) / f"clip_{i:04d}.mkv") for i in range(len(jobs))]
-        cmds = [clip_cmd(sources[tag], s, d, width, height, fps, infos[tag].has_audio, p)
+        cmds = [clip_cmd(sources[tag], s, d, width, height, fps, infos[tag].has_audio, p,
+                         luts.get(tag))
                 for (tag, s, d, _), p in zip(jobs, parts)]
         with ThreadPoolExecutor(workers) as pool:
             list(pool.map(_run, cmds))
@@ -139,6 +152,7 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
     result = probe(out)
     return {"output": str(out), "duration": round(result.duration, 2), "width": width,
             "height": height, "fps": fps, "clips": len(jobs), "subtitles": str(subs) if subs else None,
+            "look": look_report,
             "audio": {"preset": audio, "denoise": level,
                       "noise_floor_dbfs": round(floor, 1) if floor is not None else None,
                       "latency_ms": round(lag * 1000, 1),

@@ -73,7 +73,27 @@ def cmd_render(a) -> None:
     from .render import render
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
     _dump(render(plan, a.out, a.width, a.height, a.fps, subs=a.subs, audio=a.audio,
-                 denoise=a.denoise))
+                 denoise=a.denoise, look=a.look))
+
+
+def cmd_look(a) -> None:
+    from .look import analyze, load_presets, plan_corrections, preview
+    presets = load_presets()
+    stats = {f: analyze(f, a.frames, presets=presets) for f in a.files}
+    corr = plan_corrections(stats, cfg=presets["correction"])
+    for f, s in stats.items():
+        s["correction"] = corr[f]
+        if not a.full:
+            s.pop("per_frame")
+    if a.preview:
+        preview(a.files[0], a.preview, a.styles.split(","), presets=presets)
+    _dump(stats)
+    for f, s in stats.items():
+        print(f"{Path(f).name}: {s['verdict']}")
+    if len(stats) > 1:
+        print("Поправки считаются вместе: исходники выравниваются между собой.")
+    if a.preview:
+        print(f"✓ {a.preview}")
 
 
 def cmd_loudness(a) -> None:
@@ -100,7 +120,7 @@ def cmd_auto(a) -> None:
                                 width=None, height=None, fps=None))
     cmd_render(argparse.Namespace(plan=plan_path, out=str(project / "output" / "draft.mp4"),
                                   width=None, height=None, fps=None, subs=subs_path,
-                                  audio="voice", denoise=None))
+                                  audio="voice", denoise=None, look=None))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -165,8 +185,19 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--audio", default="voice", help="звук: voice | screen | raw (presets/audio.yaml)")
     sp.add_argument("--denoise", choices=["off", "light", "strong"],
                     help="шумоподавление (по умолчанию — из пресета)")
+    sp.add_argument("--look", help="свет и цвет: auto | off | natural | warm | cool | contrast | soft "
+                    "(presets/look.yaml). По умолчанию auto, с --audio screen — off")
     size_args(sp)
     sp.set_defaults(fn=cmd_render)
+
+    sp = sub.add_parser("look", help="свет и цвет: экспозиция, пересвет, баланс белого")
+    sp.add_argument("files", nargs="+")
+    sp.add_argument("-n", "--frames", type=int, default=15, help="сколько кадров смотреть (10–20)")
+    sp.add_argument("--preview", help="сохранить PNG «до / после» (для одного файла)")
+    sp.add_argument("--styles", default="natural",
+                    help="стили для --preview через запятую, например natural,warm,contrast")
+    sp.add_argument("--full", action="store_true", help="показать замеры по каждому кадру")
+    sp.set_defaults(fn=cmd_look)
 
     sp = sub.add_parser("loudness", help="громкость файла: LUFS, истинный пик, разброс")
     sp.add_argument("files", nargs="+")
