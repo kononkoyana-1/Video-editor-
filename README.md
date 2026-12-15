@@ -38,11 +38,12 @@ python3 -m pytest -q
 | Команда | Что делает |
 |---|---|
 | `vedit probe <видео>` | разрешение, fps, длительность |
-| `vedit transcribe <видео…>` | расшифровка → `work/<имя>.json` |
+| `vedit transcribe <видео или звук…>` | расшифровка → `work/<имя>.json`; галлюцинации Whisper на тишине выбрасываются |
 | `vedit text <json…>` | расшифровка для чтения: паразиты и паузы помечены |
-| `vedit plan <json…> -o plan.json [--select …] [--drop …]` | что остаётся в ролике и в каком порядке |
+| `vedit plan <json…> -o plan.json [--select …] [--drop …]` | что остаётся в ролике и в каком порядке; границы уточняются по громкости (`--no-refine` — нет) |
 | `vedit subs plan.json -o subs.ass [--style reels\|screen\|youtube] [--fix тег:N=Текст]` | субтитры + текст для вычитки |
-| `vedit render plan.json -o out.mp4 [--width --height --fps] [--subs subs.ass] [--audio voice\|screen\|raw] [--denoise off\|light\|strong]` | сборка: субтитры и обработка звука |
+| `vedit render plan.json -o out.mp4 [--width --height --fps] [--subs subs.ass] [--audio voice\|screen\|raw] [--denoise off\|light\|strong] [--look auto\|off\|natural\|warm\|cool\|contrast\|soft] [--look-wb 0…1]` | сборка: субтитры, звук, свет и цвет |
+| `vedit look <видео…> [--preview out.png --styles natural,warm]` | свет и цвет: экспозиция, пересвет, баланс белого, поправка; предпросмотр «до / после» |
 | `vedit loudness <файл…>` | громкость: LUFS, истинный пик, разброс |
 | `vedit auto <проект>` | всё сразу, по умолчанию |
 
