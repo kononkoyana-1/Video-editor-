@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -176,9 +177,24 @@ def preview(groups: list[list[dict]], style: dict) -> str:
     return "\n".join(out)
 
 
+def text_lines(style: dict, width: int) -> int:
+    """Сколько строк займёт самая длинная группа (ширина знака Montserrat ExtraBold ≈ 0.62 кегля)."""
+    k = width / style["ref_width"]
+    room = width * (1 - 2 * style["margin_h"])
+    return max(1, math.ceil(style["max_chars"] * 0.62 * style["size"] * k / room))
+
+
 def make_subs(plan: dict, out: str | Path, style_name: str | None, width: int, height: int,
-              fps: int, fixes: dict[str, dict[int, str]] | None = None) -> tuple[str, list]:
-    style = load_style(style_name or default_style(width, height))
+              fps: int, fixes: dict[str, dict[int, str]] | None = None,
+              layout: str | None = None) -> tuple[str, list]:
+    style = dict(load_style(style_name or default_style(width, height)))
+    if layout:
+        # раскладка «экран + камера»: субтитры — в свободную полосу между панелями
+        from .compose import build_panels, load_format, subs_margin
+        _, lay = build_panels(layout, width, height, load_format())
+        if lay["subs_band"]:
+            style["margin_v"] = subs_margin(style, lay["subs_band"], width, height,
+                                            text_lines(style, width))
     groups = group_words(output_words(plan, fps, fixes), style)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(build_ass(groups, style, width, height), encoding="utf-8")

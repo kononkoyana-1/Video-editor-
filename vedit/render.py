@@ -30,17 +30,26 @@ def _run(cmd: list[str], cwd: str | None = None) -> str:
     return res.stderr
 
 
-def clip_cmd(src: str, start: float, dur: float, width: int, height: int, fps: int,
-             has_audio: bool, out: str, look: str | None = None) -> list[str]:
-    # Цвет (готовый фильтр из look.prepare_luts) — после уменьшения (меньше пикселей)
-    # и до полей (чёрные поля не красим).
-    look = f"{look}," if look else ""
-    vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,{look}"
-          f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
-          f"fps={fps},format=yuv420p,setsar=1")
+def audio_filter(dur: float) -> str:
     fade_out = max(dur - FADE, 0)
-    af = (f"aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,"
-          f"afade=t=in:d={FADE},afade=t=out:st={fade_out:.4f}:d={FADE},apad,atrim=0:{dur:.4f}")
+    return (f"aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,"
+            f"afade=t=in:d={FADE},afade=t=out:st={fade_out:.4f}:d={FADE},apad,atrim=0:{dur:.4f}")
+
+
+def clip_cmd(src: str, start: float, dur: float, width: int, height: int, fps: int,
+             has_audio: bool, out: str, look: str | None = None, cover: bool = False) -> list[str]:
+    # Цвет (готовый фильтр из look.prepare_luts) — после уменьшения (меньше пикселей)
+    # и до полей (чёрные поля не красим). cover — кадр заполняется целиком, лишнее по краям
+    # обрезается по центру (--reframe center); иначе — вписывается с полями.
+    look = f"{look}," if look else ""
+    if cover:
+        geom = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},{look}")
+    else:
+        geom = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,{look}"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,")
+    vf = f"{geom}fps={fps},format=yuv420p,setsar=1"
+    af = audio_filter(dur)
     cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.4f}", "-t", f"{dur:.4f}", "-i", src]
     audio_in = "0:a:0"
     if not has_audio:
@@ -85,16 +94,33 @@ def timeline(plan: dict, fps: int) -> list[tuple[str, float, float, float]]:
     return out
 
 
+def _format_report(fp, reframe: str, t_plan: float, t_clips: float, width: int, height: int) -> dict:
+    if fp is None:
+        return {"reframe": reframe, "pipeline": "ffmpeg", "clips_s": round(t_clips, 1)}
+    rep = dict(fp.report)
+    rep.update(pipeline="python", plan_s=round(t_plan, 1), clips_s=round(t_clips, 1),
+               panels=[{"role": p.role, "view": p.view, "rect": [p.x, p.y, p.w, p.h], "shape": p.shape}
+                       for p in fp.panels], subs_band=fp.subs_band)
+    return rep
+
+
 def render(plan: dict, out: str | Path, width: int | None = None, height: int | None = None,
            fps: int | None = None, workers: int | None = None,
            subs: str | Path | None = None, audio: str = "voice",
            denoise: str | None = None, look: str | None = None,
-           look_wb: float | None = None) -> dict:
+           look_wb: float | None = None, reframe: str | None = None, layout: str | None = None,
+           screen: list[str] | None = None, camera: list[str] | None = None,
+           sync: float | None = None, zooms: list[str] | None = None,
+           zoom_style: str | None = None) -> dict:
+    import time
     from . import audio as au
+    from . import compose as cp
     from .look import prepare_luts
 
     # Свет и цвет: по умолчанию автокоррекция; для записи экрана (--audio screen) — не трогаем.
-    look = look or ("off" if audio == "screen" else "auto")
+    # В раскладках экран узнаётся сам и не трогается, а камера правится.
+    look = look or ("auto" if layout else "off" if audio == "screen" else "auto")
+    reframe = reframe or "auto"
 
     preset, target = au.load_preset(audio)
     level = denoise or preset.get("denoise") or "off"
@@ -103,6 +129,14 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
     width, height, fps = output_params(plan, width, height, fps)
     jobs = timeline(plan, fps)
 
+    t_start = time.time()
+    fp = None
+    if cp.needs_pipe(plan, width, height, reframe, layout, zooms or []):
+        fp = cp.plan_format(plan, jobs, width, height, fps, reframe=reframe, layout=layout,
+                            screen=screen, camera=camera, sync=sync, zooms=zooms,
+                            zoom_style=zoom_style)
+    t_plan = time.time() - t_start
+
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     workers = workers or max(1, (os.cpu_count() or 2) // 2)
@@ -110,14 +144,38 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
         ranges: dict[str, list[tuple[float, float]]] = {}
         for tag, s, d, _ in jobs:
             ranges.setdefault(tag, []).append((s, s + d))
-        luts, look_report = prepare_luts({t: sources[t] for t in ranges}, look, tmp, ranges,
-                                         width=width, wb=look_wb)
+        look_src = {t: sources[t] for t in ranges}
+        widths = None
+        if fp is not None:
+            # Python-сборка: цвет — по кадру исходника целиком, до кадрирования
+            for tag, (path, off) in fp.companions.items():
+                key = f"pair:{Path(path).name}"
+                look_src[key] = path
+                ranges.setdefault(key, []).extend((s + off, s + off + d) for t, s, d, _ in jobs if t == tag)
+            widths = {k: fp.sizes[p][0] for k, p in look_src.items()}
+        luts, look_report = prepare_luts(look_src, look, tmp, ranges, width=width, wb=look_wb,
+                                         widths=widths)
         parts = [str(Path(tmp) / f"clip_{i:04d}.mkv") for i in range(len(jobs))]
-        cmds = [clip_cmd(sources[tag], s, d, width, height, fps, infos[tag].has_audio, p,
-                         luts.get(tag))
-                for (tag, s, d, _), p in zip(jobs, parts)]
+        if fp is not None:
+            looks = {look_src[k]: f for k, f in luts.items()}
+            log = str(Path(tmp) / "compose.log")
+            tasks = [lambda i=i, tag=tag, d=d, p=p: cp.render_clip(
+                         fp, i, sources[tag], infos[tag].has_audio, p, audio_filter(fp.clips[i].dur),
+                         looks, log)
+                     for i, ((tag, s, d, _), p) in enumerate(zip(jobs, parts))]
+        else:
+            def cover(tag: str) -> bool:
+                i = infos[tag]
+                return reframe == "center" and cp._source_view(i.width, i.height, width, height,
+                                                               "center") == "center"
+            cmds = [clip_cmd(sources[tag], s, d, width, height, fps, infos[tag].has_audio, p,
+                             luts.get(tag), cover(tag))
+                    for (tag, s, d, _), p in zip(jobs, parts)]
+            tasks = [lambda c=c: _run(c) for c in cmds]
+        t_clips = time.time()
         with ThreadPoolExecutor(workers) as pool:
-            list(pool.map(_run, cmds))
+            list(pool.map(lambda f: f(), tasks))
+        t_clips = time.time() - t_clips
 
         listing = Path(tmp) / "list.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts), encoding="utf-8")
@@ -154,6 +212,7 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
     return {"output": str(out), "duration": round(result.duration, 2), "width": width,
             "height": height, "fps": fps, "clips": len(jobs), "subtitles": str(subs) if subs else None,
             "look": look_report,
+            "format": _format_report(fp, reframe, t_plan, t_clips, width, height),
             "audio": {"preset": audio, "denoise": level,
                       "noise_floor_dbfs": round(floor, 1) if floor is not None else None,
                       "latency_ms": round(lag * 1000, 1),

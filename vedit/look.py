@@ -454,8 +454,13 @@ def resolve_style(look: str, presets: dict | None = None) -> tuple[str | None, d
 def prepare_luts(sources: dict[str, str], look: str, out_dir: str | Path,
                  ranges: dict[str, list[tuple[float, float]]] | None = None,
                  n: int = 15, presets: dict | None = None,
-                 width: int = 1080, wb: float | None = None) -> tuple[dict[str, str], dict]:
-    """Анализ исходников и таблицы для них. Возвращает ({тег: фильтр ffmpeg}, отчёт)."""
+                 width: int = 1080, wb: float | None = None,
+                 widths: dict[str, int] | None = None) -> tuple[dict[str, str], dict]:
+    """Анализ исходников и таблицы для них. Возвращает ({тег: фильтр ffmpeg}, отчёт).
+
+    width — ширина кадра, к которому применяется фильтр (от неё — размер маски экрана);
+    widths — своя для каждого исходника (кадрирование: цвет по кадру исходника целиком).
+    """
     presets = presets or load_presets()
     name, style = resolve_style(look, presets)
     if name is None:
@@ -475,7 +480,7 @@ def prepare_luts(sources: dict[str, str], look: str, out_dir: str | Path,
         cube = write_cube(Path(out_dir) / f"look_{len(luts):02d}.cube",
                           build_lut(corr[tag], style, presets["correction"]), title=f"{tag} {name}")
         mask = presets["correction"]["screen_mask"] if corr[tag]["protect"] else None
-        luts[tag] = lut_filter(cube, mask, width)
+        luts[tag] = lut_filter(cube, mask, (widths or {}).get(tag, width))
     report = {"look": name, "sources": {
         tag: {"before": stats[tag]["verdict"], "ev": stats[tag]["ev"], "cast": stats[tag]["cast"],
               "clipped_pct": stats[tag]["clipped_pct"], "correction": corr[tag]}

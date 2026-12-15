@@ -10,10 +10,11 @@ requires-python = ">=3.10"
 dependencies = [
   "faster-whisper>=1.1",
   "pyyaml>=6",
+  "mediapipe>=0.10.14",  # лица (этап 5); тянет opencv. В Linux без графики нужен libegl1
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "scikit-image>=0.22"]  # scikit-image — астронавт для синтетических тестов
 
 [project.scripts]
 vedit = "vedit.cli:main"
