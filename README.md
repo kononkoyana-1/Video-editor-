@@ -5,8 +5,9 @@
 
 **Сейчас умеет:** расшифровка речи с таймкодами каждого слова, вырезка пауз и слов-паразитов,
 выбор дублей и сборка истории из нескольких видео, субтитры с подсветкой текущего слова
-(стили для Reels/TikTok, записи экрана и YouTube), рендер в 9:16 или 16:9.
-Дальше — звук, цвет, кадрирование: см. [docs/ROADMAP.md](docs/ROADMAP.md).
+(стили для Reels/TikTok, записи экрана и YouTube), обработка голоса (шумоподавление, выравнивание
+фраз, эквалайзер, компрессия, громкость −14 LUFS для соцсетей), рендер в 9:16 или 16:9.
+Дальше — цвет, кадрирование: см. [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Как пользоваться
 
@@ -41,7 +42,8 @@ python3 -m pytest -q
 | `vedit text <json…>` | расшифровка для чтения: паразиты и паузы помечены |
 | `vedit plan <json…> -o plan.json [--select …] [--drop …]` | что остаётся в ролике и в каком порядке |
 | `vedit subs plan.json -o subs.ass [--style reels\|screen\|youtube] [--fix тег:N=Текст]` | субтитры + текст для вычитки |
-| `vedit render plan.json -o out.mp4 [--width --height --fps] [--subs subs.ass]` | сборка (с субтитрами) |
+| `vedit render plan.json -o out.mp4 [--width --height --fps] [--subs subs.ass] [--audio voice\|screen\|raw] [--denoise off\|light\|strong]` | сборка: субтитры и обработка звука |
+| `vedit loudness <файл…>` | громкость: LUFS, истинный пик, разброс |
 | `vedit auto <проект>` | всё сразу, по умолчанию |
 
 Шрифт субтитров — [Montserrat](https://github.com/JulietaUla/Montserrat), лицензия SIL OFL 1.1 (`fonts/OFL.txt`).

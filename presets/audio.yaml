@@ -1,0 +1,36 @@
+# Обработка голоса. Цепочка всегда в этом порядке:
+# срез низов → шумоподавление → выравниватель фраз → эквалайзер → де-эссер → компрессор →
+# лимитер → громкость (loudnorm, 2 прохода, линейно — без «подкачки» шума в паузах).
+# null или [] — шаг пропускается.
+
+voice:            # говорящая голова, промо — «петличный» плотный голос
+  highpass: 80              # Гц: гул, ветер, стук
+  denoise: light            # off | light | strong (можно переопределить флагом --denoise)
+  leveler: {window: 9, max_gain: 18}   # тихие/громкие фразы → ровно; window — окно (кадры по 0.4 с), max_gain — дБ
+  eq:                       # f — Гц, g — дБ, q — добротность (больше — уже полоса)
+    - {f: 250, g: -3, q: 1.2}   # убрать «бубнение»
+    - {f: 4000, g: 3, q: 1.0}   # разборчивость
+  deesser: 0.4              # сила де-эссера 0…1
+  compressor: {threshold: -24, ratio: 3, attack: 15, release: 200, makeup: 2}  # дБ, мс
+
+screen:           # запись экрана с голосом — мягче, ближе к исходнику
+  highpass: 80
+  denoise: light
+  leveler: {window: 13, max_gain: 14}
+  eq:
+    - {f: 250, g: -2, q: 1.2}
+    - {f: 4000, g: 2, q: 1.0}
+  deesser: 0.3
+  compressor: {threshold: -22, ratio: 2, attack: 20, release: 250, makeup: 1}
+
+raw:              # только громкость, звук не трогаем
+  highpass: null
+  denoise: off
+  leveler: null
+  eq: []
+  deesser: null
+  compressor: null
+
+# Целевая громкость для всех пресетов (EBU R128). Reels/TikTok/YouTube приводят к ~ −14 LUFS.
+# Пик ставим −1.5, чтобы после кодирования в AAC он остался не выше −1 dBTP.
+loudness: {I: -14, TP: -1.5, LRA: 11}

@@ -72,7 +72,13 @@ def cmd_subs(a) -> None:
 def cmd_render(a) -> None:
     from .render import render
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
-    _dump(render(plan, a.out, a.width, a.height, a.fps, subs=a.subs))
+    _dump(render(plan, a.out, a.width, a.height, a.fps, subs=a.subs, audio=a.audio,
+                 denoise=a.denoise))
+
+
+def cmd_loudness(a) -> None:
+    from .audio import loudness
+    _dump({f: loudness(f) for f in a.files})
 
 
 def cmd_auto(a) -> None:
@@ -93,7 +99,8 @@ def cmd_auto(a) -> None:
     cmd_subs(argparse.Namespace(plan=plan_path, out=subs_path, style=None, fix=None,
                                 width=None, height=None, fps=None))
     cmd_render(argparse.Namespace(plan=plan_path, out=str(project / "output" / "draft.mp4"),
-                                  width=None, height=None, fps=None, subs=subs_path))
+                                  width=None, height=None, fps=None, subs=subs_path,
+                                  audio="voice", denoise=None))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -155,8 +162,15 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("plan")
     sp.add_argument("-o", "--out", required=True)
     sp.add_argument("--subs", help="вжечь субтитры из .ass (сделать: vedit subs)")
+    sp.add_argument("--audio", default="voice", help="звук: voice | screen | raw (presets/audio.yaml)")
+    sp.add_argument("--denoise", choices=["off", "light", "strong"],
+                    help="шумоподавление (по умолчанию — из пресета)")
     size_args(sp)
     sp.set_defaults(fn=cmd_render)
+
+    sp = sub.add_parser("loudness", help="громкость файла: LUFS, истинный пик, разброс")
+    sp.add_argument("files", nargs="+")
+    sp.set_defaults(fn=cmd_loudness)
 
     sp = sub.add_parser("auto", help="черновик проекта целиком, без решений Claude")
     sp.add_argument("project")

@@ -23,10 +23,11 @@ def _even(x: int) -> int:
     return x - x % 2
 
 
-def _run(cmd: list[str], cwd: str | None = None) -> None:
+def _run(cmd: list[str], cwd: str | None = None) -> str:
     res = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if res.returncode != 0:
         raise RuntimeError("ffmpeg упал:\n" + " ".join(cmd) + "\n" + res.stderr[-2000:])
+    return res.stderr
 
 
 def clip_cmd(src: str, start: float, dur: float, width: int, height: int, fps: int,
@@ -83,7 +84,12 @@ def timeline(plan: dict, fps: int) -> list[tuple[str, float, float, float]]:
 
 def render(plan: dict, out: str | Path, width: int | None = None, height: int | None = None,
            fps: int | None = None, workers: int | None = None,
-           subs: str | Path | None = None) -> dict:
+           subs: str | Path | None = None, audio: str = "voice",
+           denoise: str | None = None) -> dict:
+    from . import audio as au
+
+    preset, target = au.load_preset(audio)
+    level = denoise or preset.get("denoise") or "off"
     sources = plan["sources"]
     infos = {tag: probe(path) for tag, path in sources.items()}
     width, height, fps = output_params(plan, width, height, fps)
@@ -101,6 +107,20 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
 
         listing = Path(tmp) / "list.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts), encoding="utf-8")
+        concat = ["-f", "concat", "-safe", "0", "-i", str(listing)]
+
+        # Звук: шумоподавление подстраивается под самый шумный из использованных исходников.
+        floor = None
+        if level != "off" or preset.get("leveler"):
+            used = {tag for tag, *_ in jobs if infos[tag].has_audio}
+            floors = [f for f in (au.noise_floor(sources[t]) for t in sorted(used)) if f is not None]
+            floor = max(floors) if floors else None
+        if level != "off" and au.DENOISE[level]["rnn_mix"]:
+            shutil.copy(au.ensure_rnn_model(), Path(tmp) / au.RNN_FILE)
+        chain = au.build_chain(preset, level, floor)
+        lag = au.estimate_lag(concat, chain, cwd=tmp)
+        chain = au.compensate(chain, lag)
+        af, before, measured = au.prepare(concat, chain, target, cwd=tmp)
         if subs:
             # Субтитры вжигаются при склейке — видео перекодируется один раз.
             # Файлы под простыми именами во временной папке: пути с «:» и пробелами
@@ -112,10 +132,16 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
                      "-pix_fmt", "yuv420p"]
         else:
             video = ["-c:v", "copy"]
-        _run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
-              *video, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        log = _run(["ffmpeg", "-y", "-hide_banner", "-nostats", "-v", "info", *concat, *video, "-af", af,
+              "-c:a", "aac", "-b:a", "192k", "-ar", str(au.SR), "-movflags", "+faststart",
               str(out.resolve())], cwd=tmp)
 
     result = probe(out)
     return {"output": str(out), "duration": round(result.duration, 2), "width": width,
-            "height": height, "fps": fps, "clips": len(jobs), "subtitles": str(subs) if subs else None}
+            "height": height, "fps": fps, "clips": len(jobs), "subtitles": str(subs) if subs else None,
+            "audio": {"preset": audio, "denoise": level,
+                      "noise_floor_dbfs": round(floor, 1) if floor is not None else None,
+                      "latency_ms": round(lag * 1000, 1),
+                      "loudnorm_mode": au.parse_loudnorm(log).get("normalization_type"),
+                      "before": {"lufs": float(before["input_i"]), "peak_dbtp": float(before["input_tp"])},
+                      "after": au.loudness(out)}}
