@@ -174,6 +174,23 @@ def cmd_frame(a) -> None:
         print(f"✓ {a.preview}")
 
 
+def cmd_rallies(a) -> None:
+    from .rallies import analyze, choose, rally_line
+    res = [analyze(f, i, threshold=a.threshold, max_gap=a.max_gap, min_hits=a.min_hits)
+           for i, f in enumerate(a.files)]
+    allr = [r for x in res for r in x["rallies"]]
+    picked = choose(allr, a.target) if a.target else []
+    _dump({"files": res, "picked": picked})
+    for x in res:
+        print(f"{Path(x['file']).name}: {x['duration']:.0f} с, ударов {x['hits']}, розыгрышей {len(x['rallies'])}")
+        for r in x["rallies"]:
+            print("  " + rally_line(r))
+    if a.target:
+        total = sum(r["end"] - r["start"] for r in picked)
+        print(f"под цель {a.target:.0f} с — {len(picked)} розыгр., {total:.1f} с:")
+        print("  " + " ".join(f"--select {r['src']}:{r['start']:.2f}-{r['end']:.2f}=keep" for r in picked))
+
+
 def cmd_look(a) -> None:
     from .look import analyze, load_presets, plan_corrections, preview
     presets = load_presets()
@@ -367,6 +384,14 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--width", type=int, default=1080, help="кадр результата (для окна в --preview)")
     sp.add_argument("--height", type=int, default=1920)
     sp.set_defaults(fn=cmd_frame)
+
+    sp = sub.add_parser("rallies", help="розыгрыши в спортивной записи без речи: удары по звуку + движение")
+    sp.add_argument("files", nargs="+")
+    sp.add_argument("--target", type=float, help="предложить лучшие розыгрыши на столько секунд")
+    sp.add_argument("--threshold", type=float, default=10.0, help="дБ удара над фоном зала (меньше — чувствительнее)")
+    sp.add_argument("--max-gap", type=float, default=2.5, help="с между ударами одного розыгрыша")
+    sp.add_argument("--min-hits", type=int, default=3)
+    sp.set_defaults(fn=cmd_rallies)
 
     sp = sub.add_parser("look", help="свет и цвет: экспозиция, пересвет, баланс белого")
     sp.add_argument("files", nargs="+")

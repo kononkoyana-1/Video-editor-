@@ -11,7 +11,7 @@
 Команда `/edit <проект>` → скилл `.claude/skills/video-edit/SKILL.md` (порядок шагов и критерии качества).
 
 ## Где что
-- `vedit/` — Python-пакет: `media` (ffprobe), `transcribe` (Whisper), `plan` (что оставить), `refine` (границы по громкости, галлюцинации Whisper), `subtitles` (ASS), `audio` (обработка голоса и громкость), `look` (свет и цвет: анализ, LUT), `faces` (лица, MediaPipe), `track` (траектории окна: сглаживание, мёртвая зона, зумы, область изменений экрана), `compose` (раскладки, кадрирование, сборка куска через Python), `preview` (`frame --preview`, `sheet`), `render` (куски → звук → склейка), `platforms` (пресеты платформ, зоны), `export` (версии под несколько платформ), `cli`.
+- `vedit/` — Python-пакет: `media` (ffprobe), `transcribe` (Whisper), `plan` (что оставить), `refine` (границы по громкости, галлюцинации Whisper), `subtitles` (ASS), `audio` (обработка голоса и громкость), `look` (свет и цвет: анализ, LUT), `faces` (лица, MediaPipe), `rallies` (розыгрыши в спортзаписи без речи: удары по звуку + движение), `track` (траектории окна: сглаживание, мёртвая зона, зумы, область изменений экрана), `compose` (раскладки, кадрирование, сборка куска через Python), `preview` (`frame --preview`, `sheet`), `render` (куски → звук → склейка), `platforms` (пресеты платформ, зоны), `export` (версии под несколько платформ), `cli`.
 - `presets/fillers_ru.yaml` — слова-паразиты: `always` режутся сами, `contextual` решает Claude.
 - `presets/audio.yaml` — обработка звука (`voice` / `screen` / `raw`), цель −14 LUFS.
 - `presets/format.yaml` — кадрирование (мёртвая зона, скорость, правило третей), раскладки `pip` / `pip-full` / `split` / `screen` (панели, полосы субтитров), стили зумов `punch` / `soft` / `snap`.
