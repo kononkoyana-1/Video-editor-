@@ -331,7 +331,9 @@ def report_table(results: dict[str, dict]) -> str:
         if d.get("target"):
             parts[-1] += f" (цель {d['target']:g}, {d['vs_target_pct']:+.0f} %)"
         parts.append(f"лимит {d.get('limit')} с")
-        if after:
+        if a.get("mute"):
+            parts.append("без звука" if after.get("silent") else "без звука — но в файле не тишина")
+        elif after:
             parts.append(f"{after.get('integrated_lufs'):.2f} LUFS / {after.get('true_peak_dbtp'):.2f} dBTP")
         if a.get("retry"):
             parts.append("звук пересобран")

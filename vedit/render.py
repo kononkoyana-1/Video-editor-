@@ -27,6 +27,8 @@ LOUDNESS_TOLERANCE = 1.0  # LU: промах больше — звук пере�
 FONTS_DIR = Path(__file__).resolve().parent.parent / "fonts"
 DEFAULT_ENCODE = {"codec": "libx264", "profile": "high", "preset": "faster", "crf": 18,
                   "pix_fmt": "yuv420p", "faststart": True}
+MUTE = "mute"  # --audio mute: беззвучная дорожка
+SILENCE_DBTP = -90.0  # пик тише — считаем тишиной
 DEFAULT_AUDIO_ENC = {"codec": "aac", "rate": 48000, "bitrate": "192k"}
 
 
@@ -241,8 +243,19 @@ def source_levels(sources: dict[str, str], infos: dict, tags, cache: dict | None
 def process_audio(parts: list[str], jobs: list, sources: dict, infos: dict, tmp: str, *,
                   audio: str = "voice", denoise: str | None = None, target: dict | None = None,
                   levels_cache: dict | None = None, name: str = "audio") -> tuple[str, dict]:
-    """Звук всех кусков → обработка → громкость (2 прохода loudnorm) → WAV. Возвращает (WAV, отчёт)."""
+    """Звук всех кусков → обработка → громкость (2 прохода loudnorm) → WAV. Возвращает (WAV, отчёт).
+
+    audio="mute" — тишина той же длины (звук кладут на платформе): без обработки и громкости.
+    """
     from . import audio as au
+
+    if audio == MUTE:
+        concat = concat_args(parts, tmp, f"{name}_list")
+        wav = str(Path(tmp) / f"{name}.wav")
+        _run(["ffmpeg", "-y", "-hide_banner", "-nostats", "-v", "error", *concat, "-vn", "-af", "volume=0",
+              "-c:a", "pcm_s16le", "-ar", str(au.SR), "-ac", "2", wav], cwd=tmp)
+        return wav, {"preset": MUTE, "mute": True,
+                     "note": "звук выключен: тишина на всю длину, музыку кладут на платформе"}
 
     preset, loud = au.load_preset(audio)
     target = {**loud, **(target or {})}
@@ -333,6 +346,14 @@ def verify_audio(outs: list[Path], audio_rep: dict, redo, tmp: str, audio_enc: d
     Пишет в audio_rep: after (замер), при пересборке — retry (что было и что стало).
     Сбой ловился так: 1 рендер из 9 одного плана дал −15.94 LUFS вместо −14.01 (причина не найдена).
     """
+    if audio_rep.get("mute"):
+        from .audio import loudness
+        peaks = {Path(o).name: loudness(o)["true_peak_dbtp"] for o in outs}
+        peaks = {k: (None if v == float("-inf") else v) for k, v in peaks.items()}  # −inf — не JSON
+        audio_rep["after"] = {"silent": all(p is None or p <= SILENCE_DBTP for p in peaks.values()),
+                              "true_peak_dbtp": peaks}
+        audio_rep["ok"] = audio_rep["after"]["silent"]
+        return
     target = audio_rep["target"]
     checks = {str(o): check_loudness(o, target) for o in outs}
     bad = [o for o in outs if not checks[str(o)][1]]

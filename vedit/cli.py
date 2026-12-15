@@ -302,7 +302,7 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("plan")
     sp.add_argument("-o", "--out", required=True)
     sp.add_argument("--subs", help="вжечь субтитры из .ass (сделать: vedit subs)")
-    sp.add_argument("--audio", default="voice", help="звук: voice | screen | raw (presets/audio.yaml)")
+    sp.add_argument("--audio", default="voice", help="звук: voice | screen | raw (presets/audio.yaml) | mute (тишина)")
     sp.add_argument("--denoise", choices=["off", "light", "strong"],
                     help="шумоподавление (по умолчанию — из пресета)")
     sp.add_argument("--look", help="свет и цвет: auto | off | natural | warm | cool | contrast | soft "
@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--fix", action="append", help="как в subs")
     sp.add_argument("--no-highlight", action="store_true")
     sp.add_argument("--no-cover", action="store_true", help="не сохранять обложки")
-    sp.add_argument("--audio", default="voice")
+    sp.add_argument("--audio", default="voice", help="звук: voice | screen | raw | mute (тишина)")
     sp.add_argument("--denoise", choices=["off", "light", "strong"])
     sp.add_argument("--look")
     sp.add_argument("--look-wb", type=float)

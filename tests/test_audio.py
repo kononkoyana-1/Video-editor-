@@ -112,3 +112,24 @@ def test_prepare_without_limiter_when_peaks_fit(monkeypatch):
         "input_i": "-18", "input_tp": "-9", "input_lra": "5", "input_thresh": "-28", "target_offset": "0"})
     af, _, _ = au.prepare(["-i", "x"], "", TARGET)
     assert "alimiter" not in af and af.startswith("loudnorm=")
+
+
+def test_mute_gives_silence_of_full_length(tmp_path):
+    """--audio mute: тишина той же длины, что куски, без обработки; проверка — файл беззвучный."""
+    import subprocess
+    from vedit import render as rd
+
+    parts = []
+    for i, dur in enumerate((1.0, 1.5)):
+        p = tmp_path / f"p{i}.mp4"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=gray:s=64x64:r=30:d={dur}",
+                        "-f", "lavfi", "-i", f"sine=f=440:d={dur}", "-c:v", "libx264", "-c:a", "aac",
+                        "-shortest", str(p)], check=True)
+        parts.append(str(p))
+    wav, rep = rd.process_audio(parts, [], {}, {}, str(tmp_path), audio="mute")
+    assert rep["mute"] and rep["preset"] == "mute"
+    out = tmp_path / "out.mp4"
+    rd.finish(parts, wav, out, str(tmp_path), 30)
+    assert abs(rd.probe(out).duration - 2.5) < 0.1
+    rd.verify_audio([out], rep, lambda: pytest.fail("тишину не пересобирают"), str(tmp_path))
+    assert rep["ok"] and rep["after"]["silent"]
