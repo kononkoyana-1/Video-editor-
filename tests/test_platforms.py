@@ -128,6 +128,7 @@ def test_target_report():
     over = target_report(45, 35, 0.4)
     assert not over["ok"] and "--select" in over["hint"] and "--max-gap 0.25" in over["hint"]
     assert "короче" in target_report(25, 35, 0.4)["hint"]
+    json.dumps(target_report(np.float64(45.0), 35, 0.4))      # после refine длительность — numpy
 
 
 def test_cli_plan_target_and_length(tmp_path, capsys):

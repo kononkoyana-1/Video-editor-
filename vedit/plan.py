@@ -245,6 +245,7 @@ def build_plan(transcripts: list[dict], selects: list[str] | None = None,
         "sources": {tag: t["source"] for tag, t in by_tag.items()},
         "settings": {"max_gap": max_gap, "pad": pad, "cut_always_fillers": cut_always},
         "clips": clips,
+        "dropped": {tag: sorted(ids) for tag, ids in drops.items() if ids},  # субтитры их не показывают
         "stats": {
             "duration_in": round(dur_in, 2),
             "duration_out": round(dur_out, 2),
@@ -321,6 +322,7 @@ def length_line(rep: dict) -> str:
 
 def target_report(duration: float, target: float, max_gap: float) -> dict:
     """plan --target: итог против цели; > 10 % мимо — подсказка, что делать."""
+    duration, target = float(duration), float(target)  # после refine длительность — numpy
     diff = (duration - target) / target
     rep = {"target": target, "duration": round(duration, 2), "diff_seconds": round(duration - target, 2),
            "diff_pct": round(diff * 100, 1), "ok": abs(diff) <= 0.10}

@@ -21,6 +21,7 @@ SENTENCE_END = re.compile(r"[.?!…]+[»\"')]*$")
 CLAUSE_END = re.compile(r"[,;:—]+[»\"')]*$")
 STRIP = re.compile(r"[.,;:…«»\"()\[\]—–]")
 GAP_BREAK = 0.5   # пауза в результате, после которой начинается новая группа
+MIN_WORD_OVERLAP = 0.08  # с: слово в ролике, если от его звука осталось хотя бы столько (или 40 %)
 HOLD = 0.25       # сколько держать группу после последнего слова, если дальше тишина
 
 
@@ -60,15 +61,27 @@ def output_words(plan: dict, fps: int, fixes: dict[str, dict[int, str]] | None =
     transcripts = transcripts or {tag: load(p) for tag, p in plan["transcripts"].items()}
     fillers = load_fillers()
     hidden = {tag: {i for f in find_fillers(t["words"], fillers) if f["kind"] == "always"
-                    for i in f["ids"]} for tag, t in transcripts.items()}
+                    for i in f["ids"]} | set(plan.get("dropped", {}).get(tag, []))
+              for tag, t in transcripts.items()}
 
+    # Слово — к куску, с которым у него больше всего общего звука (а не по середине): Whisper растягивает
+    # слово на паузу перед ним, refine вырезает эту паузу — середина слова попадает в вырезанное, а звук
+    # слова остаётся в соседнем куске (живое видео: «чем», «первый», «лучше» пропадали из субтитров).
+    tl = timeline(plan, fps)
     words = []
-    for tag, s, d, pos in timeline(plan, fps):
-        e = s + d
+    for tag in {t for t, *_ in tl}:
+        spans = [(s, s + d, pos) for t, s, d, pos in tl if t == tag]
         for w in transcripts[tag]["words"]:
-            mid = (w["start"] + w["end"]) / 2
-            if not s <= mid < e or w["i"] in hidden[tag]:
+            if w["i"] in hidden[tag]:
                 continue
+            best, ov = None, 0.0
+            for s, e, pos in spans:
+                o = min(w["end"], e) - max(w["start"], s)
+                if o > ov:
+                    best, ov = (s, e, pos), o
+            if best is None or ov < min(MIN_WORD_OVERLAP, 0.4 * (w["end"] - w["start"])):
+                continue
+            s, e, pos = best
             text = fixes.get(tag, {}).get(w["i"], w["w"])
             if not text:
                 continue

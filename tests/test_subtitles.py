@@ -67,3 +67,16 @@ def test_ass_without_highlight_one_event_per_group():
     style = load_style("screen")
     ass = build_ass(group_words(_ws("один", "два"), style), style, 1080, 1920)
     assert sum(line.startswith("Dialogue") for line in ass.splitlines()) == 1
+
+
+def test_stretched_word_kept_and_dropped_word_hidden():
+    """Whisper растянул слово на паузу, refine вырезал паузу — слово остаётся в субтитрах;
+    вырезанное --drop слово не возвращается, даже если его край попал в запас соседнего."""
+    from vedit.subtitles import output_words
+    words = [{"i": 0, "w": "раз", "start": 0.0, "end": 0.4}, {"i": 1, "w": "лучше", "start": 0.5, "end": 1.4},
+             {"i": 2, "w": "краска", "start": 1.5, "end": 2.1}, {"i": 3, "w": "два", "start": 2.3, "end": 2.6}]
+    tr = {"a": {"source": "/x/a.mp4", "duration": 3, "words": words}}
+    plan = {"clips": [{"src": "a", "start": 0.0, "end": 0.6}, {"src": "a", "start": 1.0, "end": 1.62},
+                      {"src": "a", "start": 2.2, "end": 2.7}], "dropped": {"a": [2]}}
+    got = [w["text"] for w in output_words(plan, 50, transcripts=tr)]
+    assert got == ["раз", "лучше", "два"]
