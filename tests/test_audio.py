@@ -112,3 +112,25 @@ def test_prepare_without_limiter_when_peaks_fit(monkeypatch):
         "input_i": "-18", "input_tp": "-9", "input_lra": "5", "input_thresh": "-28", "target_offset": "0"})
     af, _, _ = au.prepare(["-i", "x"], "", TARGET)
     assert "alimiter" not in af and af.startswith("loudnorm=")
+
+
+def test_match_gains_to_median_and_clamped():
+    g = au.match_gains({"hill": -30.0, "bar": -12.0, "cafe": -18.0, "silent": None}, max_gain=10)
+    assert g == {"hill": 10.0, "bar": -6.0, "cafe": 0.0, "silent": 0.0}
+    assert au.match_gains({"one": -20.0}, 10) == {"one": 0.0}
+
+
+def test_vlog_preset_no_denoise_no_leveler_with_match():
+    preset, _ = au.load_preset("vlog")
+    chain = au.build_chain(preset, None, floor_db=-21, snr_db=8)
+    assert "afftdn" not in chain and "arnndn" not in chain and "dynaudnorm" not in chain
+    assert preset["match"]["max_gain"] > 0
+
+
+def test_speech_level_over_pieces(tmp_path):
+    import subprocess
+    p = tmp_path / "a.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=1",
+                    "-af", "volume=0.5", str(p)], check=True)
+    lv = au.speech_level([str(p), str(p)])
+    assert lv == pytest.approx(20 * __import__("math").log10(0.5 * 0.125 / 2 ** 0.5), abs=1.5)

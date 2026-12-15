@@ -238,6 +238,23 @@ def source_levels(sources: dict[str, str], infos: dict, tags, cache: dict | None
     return max(f for f, _ in lvs), min(sp - f for f, sp in lvs)  # самый шумный исходник решает
 
 
+def match_sources(parts: list[str], jobs: list, tmp: str, max_gain: float, name: str = "audio"
+                  ) -> tuple[list[str], dict[str, float]]:
+    """Выравнивает громкость речи между исходниками: звук кусков → WAV с поправкой своего исходника."""
+    from . import audio as au
+    by_tag: dict[str, list[str]] = {}
+    for (tag, *_), p in zip(jobs, parts):
+        by_tag.setdefault(tag, []).append(p)
+    gains = au.match_gains({t: au.speech_level(ps) for t, ps in by_tag.items()}, max_gain)
+    out = []
+    for i, ((tag, *_), p) in enumerate(zip(jobs, parts)):
+        w = str(Path(tmp) / f"{name}_match_{i:04d}.wav")
+        _run(["ffmpeg", "-y", "-v", "error", "-i", p, "-vn", "-af", f"volume={gains[tag]}dB",
+              "-c:a", "pcm_s24le", "-ar", "48000", "-ac", "2", w])
+        out.append(w)
+    return out, gains
+
+
 def process_audio(parts: list[str], jobs: list, sources: dict, infos: dict, tmp: str, *,
                   audio: str = "voice", denoise: str | None = None, target: dict | None = None,
                   levels_cache: dict | None = None, name: str = "audio") -> tuple[str, dict]:
@@ -247,6 +264,9 @@ def process_audio(parts: list[str], jobs: list, sources: dict, infos: dict, tmp:
     preset, loud = au.load_preset(audio)
     target = {**loud, **(target or {})}
     level = denoise or preset.get("denoise") or "off"
+    match_rep = None
+    if preset.get("match"):
+        parts, match_rep = match_sources(parts, jobs, tmp, preset["match"].get("max_gain", 12), name)
     concat = concat_args(parts, tmp, f"{name}_list")
     floor = snr = None
     if level != "off" or preset.get("leveler"):
@@ -266,6 +286,7 @@ def process_audio(parts: list[str], jobs: list, sources: dict, infos: dict, tmp:
            "speech_over_noise_db": round(snr, 1) if snr is not None else None,
            **({"noisy": "шумная запись: без экспандера пауз, порог выравнивателя — между фоном и речью"}
               if snr is not None and snr < au.NOISY_SNR else {}),
+           **({"match_db": match_rep} if match_rep is not None else {}),
            "latency_ms": round(lag * 1000, 1),
            "loudnorm_mode": au.parse_loudnorm(log).get("normalization_type"),
            "target": {"I": target["I"], "TP": target["TP"]},

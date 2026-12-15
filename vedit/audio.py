@@ -82,6 +82,36 @@ def levels(path: str | Path) -> tuple[float, float] | None:
     return float(20 * np.log10(np.percentile(rms, 10))), float(20 * np.log10(np.percentile(rms, 95)))
 
 
+def speech_level(paths: list[str], cwd: str | None = None) -> float | None:
+    """Уровень громкой речи (95-й процентиль 50-мс окон), dBFS, по кускам одного исходника вместе."""
+    xs = []
+    for p in paths:
+        try:
+            xs.append(_pcm(["-i", str(p)], "highpass=f=80", cwd=cwd))
+        except subprocess.CalledProcessError:
+            continue
+    x = np.concatenate(xs) if xs else np.zeros(0, np.float32)
+    win = SR // 20
+    if len(x) < win * 10:
+        return None
+    rms = np.sqrt(np.mean(x[: len(x) // win * win].reshape(-1, win) ** 2, axis=1) + 1e-12)
+    return float(20 * np.log10(np.percentile(rms, 95)))
+
+
+def match_gains(levels_db: dict[str, float | None], max_gain: float) -> dict[str, float]:
+    """Поправки громкости исходников (дБ): речь каждого — к медиане, не больше ±max_gain.
+
+    Влог из нескольких видео: телефон на горе и в шумном баре пишет речь с разницей до 10 дБ —
+    без поправки громкость прыгает на каждой склейке, а общий loudnorm это не лечит.
+    """
+    known = {t: v for t, v in levels_db.items() if v is not None}
+    if len(known) < 2:
+        return {t: 0.0 for t in levels_db}
+    ref = float(np.median(list(known.values())))
+    return {t: (round(min(max(ref - known[t], -max_gain), max_gain), 1) if t in known else 0.0)
+            for t in levels_db}
+
+
 def noise_floor(path: str | Path) -> float | None:
     """Уровень фона, dBFS (паузы и вдохи)."""
     lv = levels(path)
