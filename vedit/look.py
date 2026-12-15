@@ -159,7 +159,18 @@ def color_count(img: np.ndarray) -> int:
     return int(np.unique(q[..., 0] * 65536 + q[..., 1] * 256 + q[..., 2]).size)
 
 
+def trim_borders(img: np.ndarray, level: float = 0.04) -> np.ndarray:
+    """Срезает чёрные поля (9:16 из горизонтального кадра) — иначе они считаются «провалами»."""
+    y = _luma(img)
+    rows = np.where(np.percentile(y, 99, axis=1) > level)[0]
+    cols = np.where(np.percentile(y, 99, axis=0) > level)[0]
+    if len(rows) < img.shape[0] * 0.1 or len(cols) < img.shape[1] * 0.1:
+        return img  # кадр почти весь тёмный — это не поля, а ночь
+    return img[rows[0]: rows[-1] + 1, cols[0]: cols[-1] + 1]
+
+
 def frame_stats(img: np.ndarray, target_key: float = 0.18) -> dict:
+    img = trim_borders(img)
     y = _luma(img)
     ylin = np.clip(y, 0, 1) ** GAMMA
     key = float(np.exp(np.mean(np.log(np.maximum(ylin, 0.004)))))

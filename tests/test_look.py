@@ -194,3 +194,13 @@ def test_screen_in_dark_room_stays_readable(clips):
         assert b["white"] - b[t] >= 0.9 * (a["white"] - a[t]), t
     after = lk.analyze(out, n=3)
     assert after["clipped_pct"] <= s["clipped_pct"] + 0.1
+
+
+def test_black_borders_ignored():
+    img = np.full((100, 60, 3), 0.5, np.float32)
+    img[:30] = 0
+    img[70:] = 0
+    assert lk.trim_borders(img).shape == (40, 60, 3)
+    assert lk.frame_stats(img)["crushed_pct"] == 0
+    night = np.full((50, 50, 3), 0.01, np.float32)
+    assert lk.trim_borders(night).shape == night.shape

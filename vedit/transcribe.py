@@ -35,7 +35,7 @@ def transcribe(video: str | Path, out: str | Path, model_name: str = DEFAULT_MOD
                language: str = "ru", verbatim: bool = True) -> dict:
     from faster_whisper import WhisperModel  # тяжёлый импорт — только когда нужен
 
-    info = probe(video)
+    info = probe(video, need_video=False)  # годится и .wav
     if not info.has_audio:
         raise ValueError(f"{video}: нет звука — расшифровывать нечего")
 
@@ -69,6 +69,10 @@ def transcribe(video: str | Path, out: str | Path, model_name: str = DEFAULT_MOD
             segs.append({"start": round(seg.start, 3), "end": round(seg.end, 3),
                          "text": seg.text.strip(), "words": [seg_words[0], seg_words[-1]]})
 
+    # Whisper выдумывает текст на тишине («Редактор субтитров…») — сверяем с громкостью
+    from .refine import filter_hallucinations, load_envelope
+    words, segs, dropped = filter_hallucinations(words, segs, load_envelope(video))
+
     result = {
         "source": str(video),
         "duration": info.duration,
@@ -76,6 +80,7 @@ def transcribe(video: str | Path, out: str | Path, model_name: str = DEFAULT_MOD
         "model": model_name,
         "words": words,
         "segments": segs,
+        "dropped": dropped,  # выброшено как галлюцинация — для проверки глазами
     }
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

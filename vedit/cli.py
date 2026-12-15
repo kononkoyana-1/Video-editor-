@@ -36,6 +36,8 @@ def cmd_transcribe(a) -> None:
         print(f"… {video.name}: расшифровка ({a.model})", flush=True)
         t = transcribe(video.resolve(), out, model_name=a.model, verbatim=not a.no_verbatim)
         print(f"✓ {out}: слов {len(t['words'])}, {t['duration']:.1f} c")
+        for d in t.get("dropped", []):
+            print(f"  ✗ выброшено ({d['reason']}) {d['start']:.1f}–{d['end']:.1f}: {d['text']}")
 
 
 def cmd_text(a) -> None:
@@ -53,6 +55,12 @@ def cmd_plan(a) -> None:
         drops=parse_drops(a.drop or []), fillers=load_fillers(a.fillers),
         cut_always=not a.keep_fillers, max_gap=a.max_gap, pad=a.pad,
     )
+    if not a.no_refine:
+        from .plan import source_tag
+        from .refine import load_envelope, refine_plan
+        by_tag = {source_tag(t): t for t in (load(p) for p in a.transcripts)}
+        envs = {tag: load_envelope(t["source"]) for tag, t in by_tag.items()}
+        refine_plan(plan, by_tag, envs)
     plan["transcripts"] = {Path(t).stem: str(Path(t).resolve()) for t in a.transcripts}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -114,7 +122,7 @@ def cmd_auto(a) -> None:
     plan_path = str(work / "edit_plan.json")
     cmd_plan(argparse.Namespace(transcripts=transcripts, out=plan_path, select=None, drop=None,
                                 fillers=a.fillers, keep_fillers=False, max_gap=a.max_gap,
-                                pad=a.pad))
+                                pad=a.pad, no_refine=False))
     subs_path = str(work / "subs.ass")
     cmd_subs(argparse.Namespace(plan=plan_path, out=subs_path, style=None, fix=None,
                                 width=None, height=None, fps=None))
@@ -161,6 +169,8 @@ def main(argv: list[str] | None = None) -> None:
                     help="кусок исходника в нужном порядке: тег | тег:нач-кон (сек). Можно много раз")
     sp.add_argument("--drop", action="append", help="вырезать слова: тег:12 | тег:12-15, через запятую")
     sp.add_argument("--keep-fillers", action="store_true", help="не резать «э/эм» автоматически")
+    sp.add_argument("--no-refine", action="store_true",
+                    help="не уточнять границы кусков по громкости звука (только тайминги Whisper)")
     gap_args(sp)
     sp.set_defaults(fn=cmd_plan)
 

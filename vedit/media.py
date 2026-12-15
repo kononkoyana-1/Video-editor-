@@ -36,7 +36,8 @@ def snap_fps(raw: float) -> int:
     return min(COMMON_FPS, key=lambda f: abs(f - raw)) if raw > 0 else 30
 
 
-def probe(path: str | Path) -> MediaInfo:
+def probe(path: str | Path, need_video: bool = True) -> MediaInfo:
+    """need_video=False — годится и чистый звук (.wav, .m4a): размеры и fps тогда 0."""
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         check=True, capture_output=True, text=True,
@@ -45,7 +46,11 @@ def probe(path: str | Path) -> MediaInfo:
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     if video is None:
-        raise ValueError(f"{path}: нет видеодорожки")
+        if need_video:
+            raise ValueError(f"{path}: нет видеодорожки")
+        return MediaInfo(path=str(path), duration=float(data["format"].get("duration") or 0),
+                         width=0, height=0, fps=0.0,
+                         has_audio=any(s.get("codec_type") == "audio" for s in streams))
     w, h = int(video["width"]), int(video["height"])
     if _rotation(video) in (90, 270):
         w, h = h, w
