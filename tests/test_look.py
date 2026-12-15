@@ -75,11 +75,12 @@ def test_single_source_corrected_partially():
     c = lk.plan_corrections({"a": S(-1.0, 0.6, 0.0)}, cfg=CFG)["a"]
     assert c["ev"] == pytest.approx(0.8)          # 80 % экспозиции
     assert c["cast"] == pytest.approx(-0.39)      # 65 % баланса: атмосфера остаётся
+    assert lk.plan_corrections({"a": S(-1.0, 0.6)}, cfg=CFG, wb=0)["a"]["cast"] == 0
     assert c["tint"] == 0
 
 
 def test_sources_aligned_to_each_other():
-    st = {"a": S(-1.0, 0.5), "b": S(0.0, -0.1), "scr": S(2.0, 0, screen=True)}
+    st = {"a": S(-1.0, 0.4), "b": S(0.0, -0.1), "scr": S(2.0, 0, screen=True)}
     c = lk.plan_corrections(st, {"a": 1, "b": 1, "scr": 1}, CFG)
     after_a = st["a"]["cast"] + c["a"]["cast"]
     after_b = st["b"]["cast"] + c["b"]["cast"]
@@ -121,14 +122,25 @@ def _apply(src, dst, filt):
     return dst
 
 
+# «Комната»: серая стена (по ней оценивается баланс белого) и цветные предметы, шум камеры
+ROOM = ("drawbox=x=40:y=60:w=120:h=200:color=0xb03028:t=fill,"     # красный
+        "drawbox=x=200:y=120:w=110:h=160:color=0x3c8a46:t=fill,"   # зелёный
+        "drawbox=x=350:y=40:w=90:h=120:color=0x2a4a9a:t=fill,"     # синий
+        "drawbox=x=470:y=150:w=120:h=170:color=0xd8a888:t=fill,"   # кожа
+        "drawbox=x=0:y=320:w=640:h=40:color=0x302820:t=fill,"      # тёмный пол
+        "noise=alls=12:allf=t")
+ROOM_SRC = "color=c=0x707070:s=640x360:r=30:d=2"
+
+
 @pytest.fixture(scope="module")
 def clips(tmp_path_factory):
     d = tmp_path_factory.mktemp("look")
     font = lk.FONT
     return {
-        "normal": _make(d / "normal.mp4", "noise=alls=14:allf=t"),
-        "shifted": _make(d / "shifted.mp4",
-                         "noise=alls=14:allf=t,colorchannelmixer=rr=1:gg=0.85:bb=0.65,eq=gamma=0.7"),
+        "normal": _make(d / "normal.mp4", ROOM, ROOM_SRC),
+        # тёплый свет и недодержка
+        "shifted": _make(d / "shifted.mp4", f"{ROOM},colorchannelmixer=rr=1:gg=0.96:bb=0.9,eq=gamma=0.7",
+                         ROOM_SRC),
         "screen": _make(d / "screen.mp4",
                         f"drawbox=x=0:y=0:w=640:h=40:color=0x2b2b2b:t=fill,drawtext=fontfile={font}"
                         ":text='Dashboard':fontsize=30:x=20:y=80:fontcolor=black",
@@ -150,8 +162,9 @@ def test_analysis_finds_shift_and_darkness(clips):
     shifted = lk.analyze(clips["shifted"], n=4)
     assert not normal["screen_recording"] and not shifted["screen_recording"]
     assert abs(normal["ev"]) < 0.3
+    assert abs(normal["cast"]) < 0.1
     assert shifted["ev"] < normal["ev"] - 0.5
-    assert shifted["cast"] > normal["cast"] + 0.8
+    assert shifted["cast"] > normal["cast"] + 0.3
     assert "темно" in shifted["verdict"] and "тёплый" in shifted["verdict"]
 
 
@@ -160,7 +173,13 @@ def test_correction_reduces_shift_without_new_clipping(clips):
     corr = lk.plan_corrections({"s": before}, cfg=CFG)["s"]
     cube = lk.write_cube(clips["dir"] / "s.cube", lk.build_lut(corr, {}, CFG))
     after = lk.analyze(_apply(clips["shifted"], clips["dir"] / "s_fixed.mp4", lk.lut_filter(cube)), n=4)
-    assert abs(after["cast"]) < abs(before["cast"]) * 0.6
+    assert abs(after["cast"]) < abs(before["cast"]) * 0.5, (before["cast"], after["cast"])  # ~65 %
+
+    def wall(p):  # серая стена — прямой замер сдвига
+        m = (lk.grab_frames(p, [1.0], width=640)[0][10:50, 500:630].reshape(-1, 3) ** lk.GAMMA).mean(0)
+        return np.log2(m[0] / m[2])
+    w0, w1 = wall(clips["shifted"]), wall(clips["dir"] / "s_fixed.mp4")
+    assert w1 < w0 * 0.6, (w0, w1)  # убрано ≥ 40 % (цель 65 %, минус кодек и недооценка)
     assert abs(after["ev"]) < abs(before["ev"])
     assert after["clipped_pct"] <= before["clipped_pct"] + 0.1
 

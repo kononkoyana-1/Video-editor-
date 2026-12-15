@@ -82,19 +82,24 @@ def grab_frames(path: str | Path, times: list[float], width: int = THUMB,
         chain = "null"
     chain = (f"{pre}," if pre else "") + chain + (f",{vf}" if vf else "") + ",format=rgb24"
 
+    size = width * height * 3
+
     def one(t: float) -> np.ndarray:
+        # Только ключевые кадры (первый после t): для статистики точный момент не нужен, а точный
+        # поиск декодирует всё от ключевого кадра — до нескольких секунд видео на каждый кадр.
+        # После последнего ключевого кадра ffmpeg ничего не отдаёт — отступаем назад.
         t = min(max(t, 0.0), max(info.duration - 0.05, 0.0))
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1",
-             "-vf", chain, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-            check=True, capture_output=True, cwd=cwd).stdout
-        if len(raw) < width * height * 3:  # кадр за концом файла — берём последний
+        for at in (t, t - 3, t - 10, 0.0):
             raw = subprocess.run(
-                ["ffmpeg", "-v", "error", "-sseof", "-0.5", "-i", str(path), "-frames:v", "1",
-                 "-vf", chain, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                ["ffmpeg", "-v", "error", "-skip_frame", "nokey", "-ss", f"{max(at, 0):.3f}",
+                 "-i", str(path), "-frames:v", "1", "-an", "-vf", chain,
+                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                 check=True, capture_output=True, cwd=cwd).stdout
-        return np.frombuffer(raw[: width * height * 3], np.uint8).reshape(height, width, 3) \
-            .astype(np.float32) / 255.0
+            if len(raw) >= size:
+                break
+        else:
+            raise RuntimeError(f"{path}: не удалось достать кадр около {t:.1f} с")
+        return np.frombuffer(raw[:size], np.uint8).reshape(height, width, 3).astype(np.float32) / 255.0
 
     with ThreadPoolExecutor(4) as pool:
         return list(pool.map(one, times))
@@ -109,31 +114,43 @@ def _luma(img: np.ndarray) -> np.ndarray:
 def color_cast(img: np.ndarray) -> tuple[float, float, float]:
     """Цветовой сдвиг в ступенях: (тёплый+/холодный− = log2 R/B, зелёный+/пурпурный−, доля опорных пикселей).
 
-    Сначала грубая оценка «серым миром» по средним тонам, затем — уточнение по почти нейтральным
-    (после грубой коррекции) светлым пикселям: они надёжнее отражают свет, чем цветные предметы.
+    Опора — светлые почти нейтральные участки (стены, бумага, белая посуда): они отражают свет,
+    а не свой цвет. Оценка уточняется дважды: после поправки нейтральными должны остаться они же.
+    Нет таких участков — «серый мир» по средним тонам, но с половинным доверием: он путает
+    цвет предметов (коричневый стол, зелёная стена) с цветом света.
     """
-    y = _luma(img)
-    lin = img.reshape(-1, 3).astype(np.float64) ** GAMMA
-    y = y.reshape(-1)
+    y = _luma(img).reshape(-1)
+    enc = img.reshape(-1, 3).astype(np.float64)
+    lin = enc ** GAMMA
     mid = (y > 0.08) & (y < 0.92)
     if mid.mean() < 0.02:
         return 0.0, 0.0, 0.0
-    gains = np.ones(3)
-    ref = mid
-    for _ in range(3):
-        mean = lin[ref].mean(axis=0) + 1e-6
-        gains = mean[1] / mean
-        bal = (lin * gains) ** (1 / GAMMA)
-        mx, mn = bal.max(axis=1), bal.min(axis=1)
-        sat = (mx - mn) / (mx + 1e-6)
-        neutral = mid & (sat < 0.25) & (y > 0.25)
-        if neutral.mean() < 0.02:  # нейтральных мало — остаёмся на «сером мире»
+
+    def sat(x: np.ndarray) -> np.ndarray:
+        mx, mn = x.max(axis=1), x.min(axis=1)
+        return (mx - mn) / (mx + 1e-6)
+
+    lit = mid & (y > 0.15)
+    s0 = sat(enc)
+    ref = lit & (s0 < 0.4)
+    grey_world = ref.mean() < 0.01
+    if grey_world:
+        ref = mid
+    else:  # из кандидатов — наименее насыщенная половина: стены и бумага, а не бежевые предметы
+        ref = ref & (s0 <= np.median(s0[ref]))
+    for _ in range(2):
+        mean = np.exp(np.median(np.log(lin[ref] + 1e-4), axis=0))
+        bal = (lin * (mean[1] / mean)) ** (1 / GAMMA)
+        neutral = lit & (sat(bal) < 0.15)
+        if neutral.mean() < 0.01:
             break
-        ref = neutral
-    r, g, b = lin[ref].mean(axis=0) + 1e-6
-    cast = float(np.log2(r / b))
-    tint = float(np.log2(g / np.sqrt(r * b)))
-    return cast, tint, float(ref.mean())
+        ref, grey_world = neutral, False
+    # медиана, а не среднее: примесь «почти нейтральных» предметов (кожа, пол) не тянет оценку
+    r, g, b = (lin[ref] + 1e-4).T
+    cast = float(np.median(np.log2(r / b)))
+    tint = float(np.median(np.log2(g / np.sqrt(r * b))))
+    trust = 0.5 if grey_world else 1.0
+    return cast * trust, tint * trust, float(ref.mean())
 
 
 def screen_score(img: np.ndarray) -> float:
@@ -173,7 +190,7 @@ def frame_stats(img: np.ndarray, target_key: float = 0.18) -> dict:
     img = trim_borders(img)
     y = _luma(img)
     ylin = np.clip(y, 0, 1) ** GAMMA
-    key = float(np.exp(np.mean(np.log(np.maximum(ylin, 0.004)))))
+    key = float(np.exp(np.mean(np.log(np.maximum(ylin, 0.01)))))  # глубокие тени не тянут вниз
     cast, tint, ref = color_cast(img)
     return {
         "mean": float(y.mean()),
@@ -257,14 +274,16 @@ def analyze(path: str | Path, n: int = 15, ranges: list[tuple[float, float]] | N
 # ---------- коррекция ----------
 
 def plan_corrections(stats: dict[str, dict], weights: dict[str, float] | None = None,
-                     cfg: dict | None = None) -> dict[str, dict]:
+                     cfg: dict | None = None, wb: float | None = None) -> dict[str, dict]:
     """Поправки для каждого исходника. Все приводятся к одной цели — склейки не прыгают.
 
     Цель = (1 − сила) × средний сдвиг по исходникам (взвешенно по длительности).
     Для одного исходника это просто «исправить на силу%», для нескольких — ещё и выравнивание.
-    Записи экрана не трогаются и в среднее не входят.
+    Записи экрана не трогаются и в среднее не входят. wb — сила поправки баланса белого
+    вместо пресета (0 — баланс не трогать, только выравнивание экспозиции).
     """
     cfg = cfg or load_presets()["correction"]
+    wb_strength = cfg["wb_strength"] if wb is None else wb
     active = {k: v for k, v in stats.items() if not v.get("screen_recording")}
     out = {k: {"ev": 0.0, "cast": 0.0, "tint": 0.0, "protect": False, "skip": "screen"}
            for k in stats if k not in active}
@@ -277,8 +296,8 @@ def plan_corrections(stats: dict[str, dict], weights: dict[str, float] | None = 
         return (1 - strength) * sum(active[k][field] * w[k] for k in active) / tot
 
     t_ev = target("ev", cfg["exposure_strength"])
-    t_cast = target("cast", cfg["wb_strength"])
-    t_tint = target("tint", cfg["wb_strength"])
+    t_cast = target("cast", wb_strength)
+    t_tint = target("tint", wb_strength)
     evs = [s["ev"] for s in active.values()]
     close = max(evs) - min(evs) < cfg["deadband_ev"]  # исходники и так близки — мелочь не трогаем
     for k, s in active.items():
@@ -288,7 +307,7 @@ def plan_corrections(stats: dict[str, dict], weights: dict[str, float] | None = 
         protect = bool(s.get("bright_object"))
         lift_max = cfg["bright_object_max_lift"] if protect else cfg["max_lift_ev"]
         ev = min(max(ev, -cfg["max_cut_ev"]), lift_max)
-        lim = cfg["max_wb"]
+        lim = cfg["max_wb"] if wb_strength else 0.0
         cast = min(max(t_cast - s["cast"], -lim), lim)
         tint = min(max(t_tint - s["tint"], -lim), lim)
         cast = 0.0 if abs(cast) < 0.03 else cast
@@ -430,7 +449,7 @@ def resolve_style(look: str, presets: dict | None = None) -> tuple[str | None, d
 def prepare_luts(sources: dict[str, str], look: str, out_dir: str | Path,
                  ranges: dict[str, list[tuple[float, float]]] | None = None,
                  n: int = 15, presets: dict | None = None,
-                 width: int = 1080) -> tuple[dict[str, str], dict]:
+                 width: int = 1080, wb: float | None = None) -> tuple[dict[str, str], dict]:
     """Анализ исходников и таблицы для них. Возвращает ({тег: фильтр ffmpeg}, отчёт)."""
     presets = presets or load_presets()
     name, style = resolve_style(look, presets)
@@ -439,7 +458,7 @@ def prepare_luts(sources: dict[str, str], look: str, out_dir: str | Path,
     ranges = ranges or {}
     stats = {tag: analyze(p, n, ranges.get(tag), presets) for tag, p in sources.items()}
     weights = {tag: sum(b - a for a, b in ranges.get(tag, [])) or 1.0 for tag in sources}
-    corr = plan_corrections(stats, weights, presets["correction"])
+    corr = plan_corrections(stats, weights, presets["correction"], wb)
     luts = {}
     for tag in sources:
         if corr[tag]["skip"]:
@@ -458,14 +477,14 @@ def prepare_luts(sources: dict[str, str], look: str, out_dir: str | Path,
 # ---------- предпросмотр ----------
 
 def preview(path: str | Path, out: str | Path, styles: list[str], n_frames: int = 3,
-            presets: dict | None = None, width: int = 400) -> Path:
+            presets: dict | None = None, width: int = 400, wb: float | None = None) -> Path:
     """Сетка кадров: строка «до», затем по строке на стиль (с автокоррекцией). PNG."""
     import tempfile
     presets = presets or load_presets()
     info = probe(path)
     times = frame_times(info.duration, n_frames)
     stats = {"src": analyze(path, presets=presets)}
-    corr = plan_corrections(stats, cfg=presets["correction"])["src"]
+    corr = plan_corrections(stats, cfg=presets["correction"], wb=wb)["src"]
     rows = []
 
     def label(text: str) -> str:

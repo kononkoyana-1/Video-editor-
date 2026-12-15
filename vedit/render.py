@@ -88,7 +88,8 @@ def timeline(plan: dict, fps: int) -> list[tuple[str, float, float, float]]:
 def render(plan: dict, out: str | Path, width: int | None = None, height: int | None = None,
            fps: int | None = None, workers: int | None = None,
            subs: str | Path | None = None, audio: str = "voice",
-           denoise: str | None = None, look: str | None = None) -> dict:
+           denoise: str | None = None, look: str | None = None,
+           look_wb: float | None = None) -> dict:
     from . import audio as au
     from .look import prepare_luts
 
@@ -110,7 +111,7 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
         for tag, s, d, _ in jobs:
             ranges.setdefault(tag, []).append((s, s + d))
         luts, look_report = prepare_luts({t: sources[t] for t in ranges}, look, tmp, ranges,
-                                         width=width)
+                                         width=width, wb=look_wb)
         parts = [str(Path(tmp) / f"clip_{i:04d}.mkv") for i in range(len(jobs))]
         cmds = [clip_cmd(sources[tag], s, d, width, height, fps, infos[tag].has_audio, p,
                          luts.get(tag))

@@ -81,25 +81,25 @@ def cmd_render(a) -> None:
     from .render import render
     plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
     _dump(render(plan, a.out, a.width, a.height, a.fps, subs=a.subs, audio=a.audio,
-                 denoise=a.denoise, look=a.look))
+                 denoise=a.denoise, look=a.look, look_wb=a.look_wb))
 
 
 def cmd_look(a) -> None:
     from .look import analyze, load_presets, plan_corrections, preview
     presets = load_presets()
     stats = {f: analyze(f, a.frames, presets=presets) for f in a.files}
-    corr = plan_corrections(stats, cfg=presets["correction"])
+    corr = plan_corrections(stats, cfg=presets["correction"], wb=a.look_wb)
     for f, s in stats.items():
         s["correction"] = corr[f]
         if not a.full:
             s.pop("per_frame")
     if a.preview:
-        preview(a.files[0], a.preview, a.styles.split(","), presets=presets)
+        preview(a.files[0], a.preview, a.styles.split(","), presets=presets, wb=a.look_wb)
     _dump(stats)
     for f, s in stats.items():
         print(f"{Path(f).name}: {s['verdict']}")
     if len(stats) > 1:
-        print("Поправки считаются вместе: исходники выравниваются между собой.")
+        print("correction посчитана для этих файлов вместе, как для одного ролика: они выровнены между собой.")
     if a.preview:
         print(f"✓ {a.preview}")
 
@@ -128,7 +128,7 @@ def cmd_auto(a) -> None:
                                 width=None, height=None, fps=None))
     cmd_render(argparse.Namespace(plan=plan_path, out=str(project / "output" / "draft.mp4"),
                                   width=None, height=None, fps=None, subs=subs_path,
-                                  audio="voice", denoise=None, look=None))
+                                  audio="voice", denoise=None, look=None, look_wb=None))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -197,6 +197,8 @@ def main(argv: list[str] | None = None) -> None:
                     help="шумоподавление (по умолчанию — из пресета)")
     sp.add_argument("--look", help="свет и цвет: auto | off | natural | warm | cool | contrast | soft "
                     "(presets/look.yaml). По умолчанию auto, с --audio screen — off")
+    sp.add_argument("--look-wb", type=float, help="сила поправки баланса белого 0…1 (по умолчанию 0.65; "
+                    "0 — не трогать: тёплый интерьер, закат, задуманная атмосфера)")
     size_args(sp)
     sp.set_defaults(fn=cmd_render)
 
@@ -207,6 +209,8 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--styles", default="natural",
                     help="стили для --preview через запятую, например natural,warm,contrast")
     sp.add_argument("--full", action="store_true", help="показать замеры по каждому кадру")
+    sp.add_argument("--look-wb", type=float, help="сила поправки баланса белого 0…1 (по умолчанию 0.65; "
+                    "0 — не трогать: тёплый интерьер, закат, задуманная атмосфера)")
     sp.set_defaults(fn=cmd_look)
 
     sp = sub.add_parser("loudness", help="громкость файла: LUFS, истинный пик, разброс")
