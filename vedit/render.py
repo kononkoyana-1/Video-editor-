@@ -183,14 +183,16 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
         concat = ["-f", "concat", "-safe", "0", "-i", str(listing)]
 
         # Звук: шумоподавление подстраивается под самый шумный из использованных исходников.
-        floor = None
+        floor = snr = None
         if level != "off" or preset.get("leveler"):
             used = {tag for tag, *_ in jobs if infos[tag].has_audio}
-            floors = [f for f in (au.noise_floor(sources[t]) for t in sorted(used)) if f is not None]
-            floor = max(floors) if floors else None
+            lvs = [x for x in (au.levels(sources[t]) for t in sorted(used)) if x is not None]
+            if lvs:
+                floor = max(f for f, _ in lvs)
+                snr = min(sp - f for f, sp in lvs)  # самый шумный исходник решает
         if level != "off" and au.DENOISE[level]["rnn_mix"]:
             shutil.copy(au.ensure_rnn_model(), Path(tmp) / au.RNN_FILE)
-        chain = au.build_chain(preset, level, floor)
+        chain = au.build_chain(preset, level, floor, snr_db=snr)
         lag = au.estimate_lag(concat, chain, cwd=tmp)
         chain = au.compensate(chain, lag)
         af, before, measured = au.prepare(concat, chain, target, cwd=tmp)
@@ -216,6 +218,9 @@ def render(plan: dict, out: str | Path, width: int | None = None, height: int | 
             "format": _format_report(fp, reframe, t_plan, t_clips, width, height),
             "audio": {"preset": audio, "denoise": level,
                       "noise_floor_dbfs": round(floor, 1) if floor is not None else None,
+                      "speech_over_noise_db": round(snr, 1) if snr is not None else None,
+                      **({"noisy": "шумная запись: без экспандера пауз, порог выравнивателя — между фоном и речью"}
+                         if snr is not None and snr < au.NOISY_SNR else {}),
                       "latency_ms": round(lag * 1000, 1),
                       "loudnorm_mode": au.parse_loudnorm(log).get("normalization_type"),
                       "before": {"lufs": float(before["input_i"]), "peak_dbtp": float(before["input_tp"])},

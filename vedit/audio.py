@@ -42,6 +42,11 @@ GATE_OVER_FLOOR = 10  # дБ над уровнем шума: ниже — пау
 NF_RANGE = (-75, -25)
 LEVELER_THRESHOLD = 15  # дБ над уровнем шума: тише — пауза, её выравниватель не трогает
 LIMIT_MARGIN = 1.0      # дБ запаса под целевым пиком: межсэмпловые пики и AAC
+# Шумная запись (бар, улица): громкая речь над фоном меньше чем на столько дБ. Тогда пороги «фон + 10/15 дБ»
+# оказываются выше самой речи — экспандер и выравниватель глушат фразы (на живом видео из бара — до −40 дБ).
+# В шуме экспандер не ставится (паузы — это фон заведения, «качать» его нельзя), а порог выравнивателя —
+# посередине между фоном и речью.
+NOISY_SNR = 15
 
 
 def load_preset(name: str, path: str | Path = PRESETS) -> tuple[dict, dict]:
@@ -63,8 +68,8 @@ def _pcm(args: list[str], af: str | None = None, cwd: str | None = None) -> np.n
     return np.frombuffer(out, np.float32)
 
 
-def noise_floor(path: str | Path) -> float | None:
-    """Уровень фона, dBFS: 10-й процентиль громкости 50-мс окон (это паузы и вдохи)."""
+def levels(path: str | Path) -> tuple[float, float] | None:
+    """(уровень фона, уровень громкой речи), dBFS: 10-й и 95-й процентили громкости 50-мс окон."""
     try:
         x = _pcm(["-i", str(path)], "highpass=f=80")
     except subprocess.CalledProcessError:
@@ -74,10 +79,17 @@ def noise_floor(path: str | Path) -> float | None:
         return None
     frames = x[: len(x) // win * win].reshape(-1, win)
     rms = np.sqrt(np.mean(frames ** 2, axis=1) + 1e-12)
-    return float(20 * np.log10(np.percentile(rms, 10)))
+    return float(20 * np.log10(np.percentile(rms, 10))), float(20 * np.log10(np.percentile(rms, 95)))
 
 
-def denoise_filters(level: str, floor_db: float | None, model: str = RNN_FILE) -> list[str]:
+def noise_floor(path: str | Path) -> float | None:
+    """Уровень фона, dBFS (паузы и вдохи)."""
+    lv = levels(path)
+    return lv[0] if lv else None
+
+
+def denoise_filters(level: str, floor_db: float | None, model: str = RNN_FILE,
+                    snr_db: float | None = None) -> list[str]:
     if level == "off":
         return []
     if level not in DENOISE:
@@ -89,7 +101,7 @@ def denoise_filters(level: str, floor_db: float | None, model: str = RNN_FILE) -
         out.append(f"afftdn=nr={cfg['nr']}:nf={nf}")
     if cfg["rnn_mix"]:
         out.append(f"arnndn=m={model}:mix={cfg['rnn_mix']}")
-    if floor_db is not None and cfg["gate_range"]:
+    if floor_db is not None and cfg["gate_range"] and not (snr_db is not None and snr_db < NOISY_SNR):
         thr = _lin(floor_db + GATE_OVER_FLOOR)
         out.append(f"agate=threshold={thr:.6f}:range={_lin(-cfg['gate_range']):.4f}:ratio=2"
                    f":attack=10:release=250:knee=4")
@@ -97,15 +109,19 @@ def denoise_filters(level: str, floor_db: float | None, model: str = RNN_FILE) -
 
 
 def build_chain(preset: dict, denoise: str | None = None, floor_db: float | None = None,
-                model: str = RNN_FILE) -> str:
-    """Цепочка фильтров до лимитера и громкости. Пустая строка — обработки нет."""
+                model: str = RNN_FILE, snr_db: float | None = None) -> str:
+    """Цепочка фильтров до лимитера и громкости. Пустая строка — обработки нет.
+
+    snr_db — громкая речь над фоном; меньше NOISY_SNR — шумная запись (см. NOISY_SNR).
+    """
     f: list[str] = []
     if preset.get("highpass"):
         f.append(f"highpass=f={preset['highpass']}")
-    f += denoise_filters(denoise or preset.get("denoise") or "off", floor_db, model)
+    f += denoise_filters(denoise or preset.get("denoise") or "off", floor_db, model, snr_db)
     lev = preset.get("leveler")
     if lev:
-        thr = _lin((floor_db if floor_db is not None else -60) + LEVELER_THRESHOLD)
+        over = LEVELER_THRESHOLD if snr_db is None or snr_db >= NOISY_SNR else snr_db / 2
+        thr = _lin((floor_db if floor_db is not None else -60) + over)
         f.append(f"dynaudnorm=f=400:g={lev['window']}:p=0.9:m={_lin(lev['max_gain']):.2f}:t={thr:.6f}")
     for band in preset.get("eq") or []:
         f.append(f"equalizer=f={band['f']}:t=q:w={band['q']}:g={band['g']}")

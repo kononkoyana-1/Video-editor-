@@ -79,7 +79,8 @@ def subject_of(faces: list[dict], W: float, H: float, vw: float, prev_x: float |
             return ((x0 + x1) / 2, float(np.mean([f["eye_y"] for f in faces])) * H,
                     min(f["y"] - f["h"] * (0.5 + HEAD_ABOVE_BOX) for f in faces) * H)
     cand = [f for f in faces if f["h"] >= 0.75 * big]
-    f = min(cand, key=lambda g: abs(g["x"] * W - prev_x)) if prev_x is not None else faces[0]
+    f = (min(cand, key=lambda g: abs(g["x"] * W - prev_x)) if prev_x is not None
+         else max(faces, key=lambda g: g["h"]))
     return f["x"] * W, f["eye_y"] * H, (f["y"] - f["h"] * (0.5 + HEAD_ABOVE_BOX)) * H
 
 

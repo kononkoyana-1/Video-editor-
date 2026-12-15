@@ -1,3 +1,5 @@
+import pytest
+
 import vedit.audio as au
 
 TARGET = {"I": -14, "TP": -1.5, "LRA": 11}
@@ -10,6 +12,36 @@ def test_voice_chain_order():
     assert names == ["highpass", "afftdn", "agate", "dynaudnorm", "equalizer", "equalizer",
                      "deesser", "acompressor"]
     assert "afftdn=nr=12:nf=-42" in chain  # уровень шума −50 + запас 8
+
+
+def test_noisy_recording_no_gate_and_leveler_below_speech():
+    # бар: фон −21 дБ, речь всего на 9 дБ громче — пороги «фон + 10/15» глушили бы саму речь
+    preset, _ = au.load_preset("voice")
+    clean = au.build_chain(preset, "strong", floor_db=-50, snr_db=30)
+    assert "agate" in clean
+    noisy = au.build_chain(preset, "strong", floor_db=-21, snr_db=9)
+    assert "agate" not in noisy and "arnndn" in noisy
+    t = float(noisy.split("dynaudnorm=")[1].split(":t=")[1].split(",")[0])
+    assert t == pytest.approx(au._lin(-21 + 4.5), rel=1e-3)   # между фоном и речью (−12)
+    assert au.build_chain(preset, "strong", floor_db=-50) == au.build_chain(preset, "strong", -50, snr_db=None)
+
+
+def test_levels_floor_and_speech(tmp_path):
+    import subprocess
+    import numpy as np
+    sr = 48000
+    rng = np.random.default_rng(0)
+    x = rng.normal(0, 0.01, sr * 4).astype(np.float32)           # фон ≈ −40 дБ
+    t = np.arange(sr) / sr
+    x[sr:2 * sr] += 0.3 * np.sin(2 * np.pi * 200 * t)             # «речь» ≈ −13 дБ, четверть записи
+    raw = tmp_path / "x.f32"
+    x.tofile(raw)
+    wav = tmp_path / "x.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", str(raw),
+                    str(wav)], check=True)
+    floor, speech = au.levels(wav)
+    assert -42 < floor < -38 and -15 < speech < -11
+    assert au.noise_floor(wav) == pytest.approx(floor)
 
 
 def test_raw_chain_empty_and_denoise_override():

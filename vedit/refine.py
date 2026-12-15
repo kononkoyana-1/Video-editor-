@@ -22,6 +22,8 @@ SR = 16000
 MAX_EXTEND = 0.25   # насколько можно сдвинуть границу наружу, к реальному началу/концу звука
 BRIDGE = 0.08       # провалы короче — внутри слова (смычка «п», «т»), не тишина
 MIN_VOICE = 0.03    # всплески короче — щелчок, не голос
+MIN_SNR = 15.0      # дБ: речь (95-й перцентиль) над фоном меньше — шумно (бар, улица), границы
+                    # по громкости ненадёжны: согласные тонут в фоне, уточнение режет слова
 
 
 @dataclass
@@ -30,6 +32,11 @@ class Envelope:
     voiced: np.ndarray  # окно со звуком речи
     floor: float        # уровень фона, dBFS
     threshold: float
+    snr: float = 99.0   # громкая речь над фоном, дБ
+
+    @property
+    def noisy(self) -> bool:
+        return self.snr < MIN_SNR
 
     def idx(self, t: float) -> int:
         return int(min(max(round(t / HOP), 0), len(self.db)))
@@ -64,7 +71,7 @@ def make_envelope(samples: np.ndarray, sr: int = SR) -> Envelope:
     for a, b in _runs(voiced, True):   # щелчки не считаем голосом
         if (b - a) * HOP < MIN_VOICE:
             voiced[a:b] = False
-    return Envelope(db, voiced, floor, thr)
+    return Envelope(db, voiced, floor, thr, loud - floor)
 
 
 def load_envelope(path: str | Path) -> Envelope | None:
@@ -135,9 +142,10 @@ def refine_plan(plan: dict, transcripts: dict[str, dict], envelopes: dict[str, E
     max_gap = plan["settings"]["max_gap"]
     before = sum(c["end"] - c["start"] for c in plan["clips"])
     out, splits, changed = [], 0, 0
+    noisy = {tag: round(e.snr, 1) for tag, e in envelopes.items() if e is not None and len(e.db) and e.noisy}
     for c in plan["clips"]:
         env = envelopes.get(c["src"])
-        if env is None or not len(env.db):
+        if env is None or not len(env.db) or c["src"] in noisy:
             out.append(c)
             continue
         parts = refine_clip(c["start"], c["end"], env, transcripts[c["src"]]["words"], pad, max_gap)
@@ -156,6 +164,9 @@ def refine_plan(plan: dict, transcripts: dict[str, dict], envelopes: dict[str, E
     st["clips"] = len(out)
     st["refine"] = {"clips_changed": changed, "silences_cut": splits,
                     "seconds_delta": round(after - before, 2)}
+    if noisy:
+        st["refine"]["skipped_noisy"] = {t: f"речь над фоном {v} дБ (< {MIN_SNR:g}) — границы по Whisper"
+                                         for t, v in noisy.items()}
     return plan
 
 
@@ -184,7 +195,10 @@ def filter_hallucinations(words: list[dict], segs: list[dict], env: Envelope | N
         voiced = env.voiced_frac(seg["start"], seg["end"]) if env is not None else 1.0
         zero = all(w["end"] - w["start"] <= 0.02 for w in ws)
         reason = None
-        if env is not None and voiced < 0.1:
+        # в шуме (бар, улица) «тихо» по огибающей ещё не тишина: выбрасываем, только если и пик ниже порога
+        quiet = env is not None and voiced < 0.1 and (
+            not env.noisy or env.db[env.idx(seg["start"]):env.idx(seg["end"]) + 1].max(initial=-90) < env.threshold)
+        if quiet:
             reason = "тишина"
         elif HALLUCINATIONS.search(seg["text"]) and voiced < 0.5:
             reason = "известная фраза-галлюцинация"
@@ -195,7 +209,7 @@ def filter_hallucinations(words: list[dict], segs: list[dict], env: Envelope | N
             continue
         for k, w in zip(ids, ws):
             if (w["end"] - w["start"] <= 0.02 and env is not None
-                    and env.voiced_frac(w["start"] - 0.05, w["end"] + 0.05) == 0):
+                    and env.voiced_frac(w["start"] - 0.05, w["end"] + 0.05) == 0 and not env.noisy):
                 dropped.append({"start": w["start"], "end": w["end"], "text": w["w"],
                                 "reason": "слово нулевой длины в тишине"})
                 continue

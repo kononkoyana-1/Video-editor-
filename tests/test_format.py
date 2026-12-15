@@ -50,6 +50,8 @@ def test_subject_two_people_fit_or_bigger():
     assert both[0] == pytest.approx(0.5 * W)                 # влезают вдвоём — между ними
     far = tr.subject_of([F(0.2, h=0.25), F(0.8, h=0.15)], W, H, vw)
     assert far[0] == pytest.approx(0.2 * W)                  # не влезают — крупный
+    far2 = tr.subject_of([F(0.8, h=0.15), F(0.2, h=0.25)], W, H, vw)
+    assert far2[0] == pytest.approx(0.2 * W)                 # крупный, даже если найден вторым
     sticky = tr.subject_of([F(0.2, h=0.21), F(0.8, h=0.2)], W, H, vw, prev_x=0.8 * W)
     assert sticky[0] == pytest.approx(0.8 * W)               # почти равны — остаёмся на прежнем
     tiny = tr.subject_of([F(0.5, h=0.3), F(0.9, h=0.05)], W, H, vw)

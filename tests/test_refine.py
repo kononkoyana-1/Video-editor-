@@ -98,6 +98,40 @@ def test_known_phrase_dropped_when_mostly_silent():
     assert w == [] and dropped[0]["reason"] == "известная фраза-галлюцинация"
 
 
+def noisy_signal(spans, dur=8.0, seed=0):
+    """Бар: громкий фон (≈ −26 дБ) и голос всего на ~8 дБ громче."""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(0, 0.05, int(dur * SR)).astype(np.float32)
+    t = np.arange(len(x)) / SR
+    for a, b in spans:
+        m = (t >= a) & (t < b)
+        x[m] += 0.16 * np.sin(2 * np.pi * 200 * t[m])
+    return x
+
+
+def test_noisy_audio_keeps_whisper_bounds():
+    # в шуме тихие согласные ниже порога: уточнение резало бы слова — пропускаем, отмечаем в stats
+    env = make_envelope(noisy_signal([(0.5, 1.2), (3.0, 3.5)]))
+    assert env.noisy and not make_envelope(signal([(1, 2)])).noisy
+    words = [W(0, "мы", 0.5, 0.9), W(1, "и", 0.95, 3.0), W(2, "дом", 3.0, 3.5)]
+    plan = build_plan([T(words)], pad=0.1, max_gap=0.4)
+    clips = [dict(c) for c in plan["clips"]]
+    refine_plan(plan, {"a": T(words)}, {"a": env})
+    assert plan["clips"] == clips
+    assert "a" in plan["stats"]["refine"]["skipped_noisy"]
+
+
+def test_noisy_audio_loud_segment_not_called_silence():
+    # реплика в шуме: доля «голоса» мала, но пик выше порога — это не тишина
+    env = make_envelope(noisy_signal([(0.5, 2.0), (5.0, 5.1)]))
+    words = [W(0, "Здрасте", 4.9, 5.6), W(1, "Субтитры", 7.0, 7.5)]
+    segs = [{"start": 4.9, "end": 5.6, "text": "Здрасте", "words": [0, 0]},
+            {"start": 7.0, "end": 7.5, "text": "Субтитры", "words": [1, 1]}]
+    w, _, dropped = filter_hallucinations(words, segs, env)
+    assert [x["w"] for x in w] == ["Здрасте"]
+    assert [d["text"] for d in dropped] == ["Субтитры"]
+
+
 def test_transcribe_accepts_wav(tmp_path, monkeypatch):
     wav = tmp_path / "voice.wav"
     signal([(0.5, 1.5)], dur=3).tofile(tmp_path / "raw.f32")
