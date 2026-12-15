@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+projects/*
+!projects/README.md
+!projects/example/
+projects/example/*
+!projects/example/prompt.md
+*.mp4
+*.mov
+*.mkv

@@ -1,0 +1,145 @@
+"""vedit — командная строка. Каждая команда делает один шаг конвейера."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
+
+
+def _dump(obj) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def cmd_probe(a) -> None:
+    from .media import probe
+    _dump([vars(probe(f)) for f in a.files])
+
+
+def _transcript_path(video: Path, out_dir: Path | None) -> Path:
+    base = out_dir or video.parent.parent / "work"
+    return base / f"{video.stem}.json"
+
+
+def cmd_transcribe(a) -> None:
+    from .transcribe import transcribe
+    out_dir = Path(a.out_dir) if a.out_dir else None
+    for f in a.files:
+        video = Path(f)
+        out = _transcript_path(video, out_dir)
+        if out.exists() and not a.force and out.stat().st_mtime > video.stat().st_mtime:
+            print(f"✓ {out} (уже есть; --force чтобы пересчитать)")
+            continue
+        print(f"… {video.name}: расшифровка ({a.model})", flush=True)
+        t = transcribe(video.resolve(), out, model_name=a.model, verbatim=not a.no_verbatim)
+        print(f"✓ {out}: слов {len(t['words'])}, {t['duration']:.1f} c")
+
+
+def cmd_text(a) -> None:
+    from .plan import load_fillers, render_text
+    from .transcribe import load
+    fillers = load_fillers(a.fillers)
+    print("\n\n".join(render_text(load(p), fillers, a.max_gap) for p in a.transcripts))
+
+
+def cmd_plan(a) -> None:
+    from .plan import build_plan, load_fillers, parse_drops
+    from .transcribe import load
+    plan = build_plan(
+        [load(p) for p in a.transcripts], selects=a.select or None,
+        drops=parse_drops(a.drop or []), fillers=load_fillers(a.fillers),
+        cut_always=not a.keep_fillers, max_gap=a.max_gap, pad=a.pad,
+    )
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+    _dump({"plan": a.out, **plan["stats"]})
+
+
+def cmd_render(a) -> None:
+    from .render import render
+    plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
+    _dump(render(plan, a.out, a.width, a.height, a.fps))
+
+
+def cmd_auto(a) -> None:
+    """Быстрый черновик без участия Claude: всё по умолчанию."""
+    project = Path(a.project)
+    videos = sorted(p for p in (project / "inputs").iterdir() if p.suffix.lower() in VIDEO_EXT)
+    if not videos:
+        sys.exit(f"нет видео в {project / 'inputs'}")
+    work = project / "work"
+    cmd_transcribe(argparse.Namespace(files=[str(v) for v in videos], out_dir=str(work),
+                                      model=a.model, force=False, no_verbatim=False))
+    transcripts = [str(work / f"{v.stem}.json") for v in videos]
+    plan_path = str(work / "edit_plan.json")
+    cmd_plan(argparse.Namespace(transcripts=transcripts, out=plan_path, select=None, drop=None,
+                                fillers=a.fillers, keep_fillers=False, max_gap=a.max_gap,
+                                pad=a.pad))
+    cmd_render(argparse.Namespace(plan=plan_path, out=str(project / "output" / "draft.mp4"),
+                                  width=None, height=None, fps=None))
+
+
+def main(argv: list[str] | None = None) -> None:
+    from .plan import DEFAULT_FILLERS, DEFAULT_MAX_GAP, DEFAULT_PAD
+    from .transcribe import DEFAULT_MODEL
+
+    p = argparse.ArgumentParser(prog="vedit", description="Автомонтаж видео")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def gap_args(sp):
+        sp.add_argument("--max-gap", type=float, default=DEFAULT_MAX_GAP,
+                        help=f"паузы длиннее (с) вырезаются, по умолчанию {DEFAULT_MAX_GAP}")
+        sp.add_argument("--pad", type=float, default=DEFAULT_PAD,
+                        help=f"воздух вокруг слов на стыке (с), по умолчанию {DEFAULT_PAD}")
+        sp.add_argument("--fillers", default=str(DEFAULT_FILLERS), help="словарь паразитов")
+
+    sp = sub.add_parser("probe", help="параметры видео")
+    sp.add_argument("files", nargs="+")
+    sp.set_defaults(fn=cmd_probe)
+
+    sp = sub.add_parser("transcribe", help="расшифровка с таймкодами слов")
+    sp.add_argument("files", nargs="+")
+    sp.add_argument("--out-dir", help="куда класть .json (по умолчанию <проект>/work)")
+    sp.add_argument("--model", default=DEFAULT_MODEL, help="tiny|base|small|medium|large-v3")
+    sp.add_argument("--force", action="store_true")
+    sp.add_argument("--no-verbatim", action="store_true", help="не просить Whisper писать паразитов")
+    sp.set_defaults(fn=cmd_transcribe)
+
+    sp = sub.add_parser("text", help="расшифровка в удобном для чтения виде")
+    sp.add_argument("transcripts", nargs="+")
+    gap_args(sp)
+    sp.set_defaults(fn=cmd_text)
+
+    sp = sub.add_parser("plan", help="план монтажа: что остаётся в ролике")
+    sp.add_argument("transcripts", nargs="+")
+    sp.add_argument("-o", "--out", required=True)
+    sp.add_argument("--select", action="append",
+                    help="кусок исходника в нужном порядке: тег | тег:нач-кон (сек). Можно много раз")
+    sp.add_argument("--drop", action="append", help="вырезать слова: тег:12 | тег:12-15, через запятую")
+    sp.add_argument("--keep-fillers", action="store_true", help="не резать «э/эм» автоматически")
+    gap_args(sp)
+    sp.set_defaults(fn=cmd_plan)
+
+    sp = sub.add_parser("render", help="собрать ролик по плану")
+    sp.add_argument("plan")
+    sp.add_argument("-o", "--out", required=True)
+    sp.add_argument("--width", type=int)
+    sp.add_argument("--height", type=int)
+    sp.add_argument("--fps", type=int)
+    sp.set_defaults(fn=cmd_render)
+
+    sp = sub.add_parser("auto", help="черновик проекта целиком, без решений Claude")
+    sp.add_argument("project")
+    sp.add_argument("--model", default=DEFAULT_MODEL)
+    gap_args(sp)
+    sp.set_defaults(fn=cmd_auto)
+
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
