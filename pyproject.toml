@@ -11,6 +11,8 @@ dependencies = [
   "faster-whisper>=1.1",
   "pyyaml>=6",
   "mediapipe>=0.10.14",  # лица (этап 5); тянет opencv. В Linux без графики нужен libegl1
+  "skia-python>=87",     # анимация (vedit anim): векторная графика, текст, SVG; тоже нужен libegl1
+  "pillow>=10",          # сетки кадров
 ]
 
 [project.optional-dependencies]

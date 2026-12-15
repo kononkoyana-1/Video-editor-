@@ -1,0 +1,99 @@
+# Тестовая сцена движка: только фигуры, без головы владельца (голова — серый овал-заглушка).
+# Проверка: vedit anim sheet presets/anim/demo.yaml -o /tmp/demo.jpg
+note: «Да отвалите!» — ночная комната, герой зеленеет от злости, облачко с репликой, тряска.
+size: [1080, 1920]
+fps: 30
+duration: 6
+background: "#2a2150"
+
+layers:
+  # ── фон: стена, окно с луной и городом, пол ─────────────────────────────
+  - {id: wall, type: rect, x: 540, y: 700, w: 1080, h: 1400, fill: "#3b2f6e"}
+  - {id: floor, type: rect, x: 540, y: 1660, w: 1080, h: 520, fill: "#4a3c78"}
+  - id: window
+    type: group
+    x: 540
+    y: 520
+    children:
+      - {type: rect, x: 0, y: 0, w: 860, h: 640, radius: 18, fill: "#121a3d", stroke: "#2a2150", stroke_width: 22}
+      - id: moon
+        type: ellipse
+        x: 230
+        y: -150
+        w: 150
+        h: 150
+        fill: "#f6f0c4"
+        glow: {color: "#f6f0c488", radius: 60}
+      - {type: polygon, x: -430, y: 320, anchor: [0, 1],
+         points: [[0, 300], [0, 140], [90, 140], [90, 60], [170, 60], [170, 180], [260, 180], [260, 20],
+                  [330, 20], [330, 150], [430, 150], [430, 90], [520, 90], [520, 200], [600, 200],
+                  [600, 40], [690, 40], [690, 170], [780, 170], [780, 110], [860, 110], [860, 300]],
+         fill: "#1d2552"}
+      - {type: rect, x: 0, y: 0, w: 14, h: 640, fill: "#2a2150"}
+      - {type: rect, x: 0, y: 0, w: 860, h: 14, fill: "#2a2150"}
+
+  # ── герой: тело и голова-заглушка; въезжает снизу, на 2.0 с злится ───────
+  - id: hero
+    type: group
+    x: 540
+    y: [[0, 2300], [0.7, 1180, out_back]]
+    shake: {amp: 9, freq: 20, rot: 2, from: 2.1, to: 4.6}
+    children:
+      - {id: body, type: rect, x: 0, y: 260, w: 560, h: 520, radius: 120,
+         fill: [[1.9, "#efe6d2"], [2.2, "#9fe07a"]]}
+      - {id: label, type: text, text: "SUNDAY\nCLUB", x: 0, y: 260, size: 46, line_height: 1.0,
+         fill: [[1.9, "#3a9aa0"], [2.2, "#2c6b2c"]]}
+      - id: head
+        type: ellipse
+        x: 0
+        y: -110
+        w: 300
+        h: 370
+        fill: [[1.9, "#b9b3c8"], [2.2, "#8fd06a"]]
+        stroke: "#00000040"
+        stroke_width: 6
+      - {id: head_note, type: text, text: ГОЛОВА, x: 0, y: -110, size: 40, fill: "#00000066"}
+      - id: anger
+        type: text
+        text: "!!"
+        x: 140
+        y: -250
+        size: 80
+        start: 2.2
+        fill: "#ff3b3b"
+        scale: [[2.2, 0], [2.45, 1, out_back]]
+
+  # ── стол на переднем плане ─────────────────────────────────────────────
+  - {id: table, type: rect, x: 540, y: 1520, w: 1000, h: 60, radius: 8, fill: "#8a4b2c"}
+  - {id: table_front, type: rect, x: 540, y: 1700, w: 900, h: 300, fill: "#6b3720"}
+
+  # ── злость: зелёное свечение поверх сцены ──────────────────────────────
+  - id: green
+    type: rect
+    x: 540
+    y: 960
+    w: 1080
+    h: 1920
+    fill: "#35ff6a"
+    opacity: [[1.9, 0], [2.2, 0.28], [5.6, 0.28], [6, 0.18]]
+
+  # ── вирусы-частицы (пока кругами) ──────────────────────────────────────
+  - {type: ellipse, x: [[2.2, 160], [6, 220]], y: [[2.2, 1300], [6, 700]], w: 70, h: 70, fill: "#57e04a",
+     stroke: "#1f7a1a", stroke_width: 6, start: 2.2, scale: [[2.2, 0], [2.5, 1, out_back]]}
+  - {type: ellipse, x: [[2.4, 930], [6, 870]], y: [[2.4, 1100], [6, 500]], w: 90, h: 90, fill: "#57e04a",
+     stroke: "#1f7a1a", stroke_width: 6, start: 2.4, scale: [[2.4, 0], [2.7, 1, out_back]]}
+  - {type: ellipse, x: [[2.6, 820], [6, 980]], y: [[2.6, 1500], [6, 1150]], w: 55, h: 55, fill: "#57e04a",
+     stroke: "#1f7a1a", stroke_width: 5, start: 2.6, scale: [[2.6, 0], [2.9, 1, out_back]]}
+
+  # ── облачко с репликой ─────────────────────────────────────────────────
+  - id: bubble
+    type: group
+    x: 540
+    y: 1340
+    start: 2.3
+    scale: [[2.3, 0], [2.6, 1, out_back]]
+    shadow: {dx: 0, dy: 10, blur: 24, color: "#00000080"}
+    children:
+      - {type: polygon, x: -40, y: -150, anchor: [0, 0], points: [[0, 70], [80, 70], [55, 0]], fill: "#ffffff"}
+      - {type: rect, x: 0, y: 0, w: 720, h: 170, radius: 50, fill: "#ffffff", stroke: "#1a1a1a", stroke_width: 8}
+      - {type: text, text: [[2.3, "ДА…"], [3.0, "ДА ОТВАЛИТЕ!", step]], x: 0, y: 0, size: 80, fill: "#1a1a1a"}

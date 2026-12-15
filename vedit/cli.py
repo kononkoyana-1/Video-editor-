@@ -199,6 +199,31 @@ def cmd_loudness(a) -> None:
     _dump({f: loudness(f) for f in a.files})
 
 
+def cmd_anim(a) -> None:
+    from . import anim
+    try:
+        scene = anim.load_scene(a.scene)
+    except anim.SceneError as e:
+        sys.exit(f"✗ {a.scene}: {e}")
+    if a.anim_cmd == "check":
+        n = sum(1 for _ in _walk_layers(scene.layers))
+        print(f"✓ {a.scene}: {scene.size[0]}×{scene.size[1]}, {scene.fps} к/с, {scene.duration:g} с, слоёв {n}")
+    elif a.anim_cmd == "sheet":
+        times = anim.sheet(scene, a.out, a.t or None, a.n, a.cols, a.width)
+        print(f"✓ {a.out}: кадры на {', '.join(f'{t:g}' for t in times)} с")
+    elif a.anim_cmd == "render":
+        import time
+        t0 = time.time()
+        out = anim.render(scene, a.out, log=a.log, crf=a.crf)
+        print(f"✓ {out}: {scene.duration:g} с, {scene.frames} кадров за {time.time() - t0:.1f} с")
+
+
+def _walk_layers(layers):
+    for L in layers:
+        yield L
+        yield from _walk_layers(L.get("children", []))
+
+
 def cmd_auto(a) -> None:
     """Быстрый черновик без участия Claude: всё по умолчанию."""
     project = Path(a.project)
@@ -382,6 +407,24 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("loudness", help="громкость файла: LUFS, истинный пик, разброс")
     sp.add_argument("files", nargs="+")
     sp.set_defaults(fn=cmd_loudness)
+
+    sp = sub.add_parser("anim", help="анимация из описания сцены (scene.yaml): проверка, кадры, рендер")
+    asub = sp.add_subparsers(dest="anim_cmd", required=True)
+    ap = asub.add_parser("check", help="проверить сцену: поля, ключи, файлы, шрифты")
+    ap.add_argument("scene")
+    ap = asub.add_parser("sheet", help="сетка уменьшенных кадров для проверки глазами")
+    ap.add_argument("scene")
+    ap.add_argument("-o", "--out", required=True, help="куда сохранить .jpg")
+    ap.add_argument("-t", type=float, nargs="*", help="моменты (с); по умолчанию — равномерно")
+    ap.add_argument("-n", type=int, default=12, help="сколько кадров, если -t не задан")
+    ap.add_argument("--cols", type=int, default=6)
+    ap.add_argument("--width", type=int, default=200, help="ширина одного кадра в сетке, px")
+    ap = asub.add_parser("render", help="сцена → .mp4 (без звука)")
+    ap.add_argument("scene")
+    ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--log", help="лог ffmpeg в файл")
+    ap.add_argument("--crf", type=int, default=18)
+    sp.set_defaults(fn=cmd_anim)
 
     sp = sub.add_parser("auto", help="черновик проекта целиком, без решений Claude")
     sp.add_argument("project")
