@@ -68,10 +68,12 @@ def frame_times(duration: float, n: int, ranges: list[tuple[float, float]] | Non
 
 
 def grab_frames(path: str | Path, times: list[float], width: int = THUMB,
-                vf: str | None = None, cwd: str | None = None, pre: str | None = None) -> list[np.ndarray]:
+                vf: str | None = None, cwd: str | None = None, pre: str | None = None,
+                exact: bool = False) -> list[np.ndarray]:
     """Кадры как RGB float32 0…1 (H×W×3). vf — доп. фильтры (например lut3d) для предпросмотра.
 
     width=0 — без уменьшения; pre — фильтр до уменьшения (например crop).
+    exact — точно в момент t (для предпросмотра), иначе ближайший ключевой кадр (для статистики, быстро).
     """
     info = probe(path)
     if width:
@@ -90,8 +92,9 @@ def grab_frames(path: str | Path, times: list[float], width: int = THUMB,
         # После последнего ключевого кадра ffmpeg ничего не отдаёт — отступаем назад.
         t = min(max(t, 0.0), max(info.duration - 0.05, 0.0))
         for at in (t, t - 3, t - 10, 0.0):
+            keys = [] if exact else ["-skip_frame", "nokey"]
             raw = subprocess.run(
-                ["ffmpeg", "-v", "error", "-skip_frame", "nokey", "-ss", f"{max(at, 0):.3f}",
+                ["ffmpeg", "-v", "error", *keys, "-ss", f"{max(at, 0):.3f}",
                  "-i", str(path), "-frames:v", "1", "-an", "-vf", chain,
                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                 check=True, capture_output=True, cwd=cwd).stdout
@@ -498,7 +501,7 @@ def preview(path: str | Path, out: str | Path, styles: list[str], n_frames: int 
                 f":box=1:boxcolor=black@0.6:boxborderw=6")
 
     with tempfile.TemporaryDirectory(prefix="vedit_look_") as tmp:
-        rows.append(grab_frames(path, times, width, label("before")))
+        rows.append(grab_frames(path, times, width, label("before"), exact=True))
         for s in styles:
             name, style = resolve_style(s, presets)
             if name is None:
@@ -507,7 +510,7 @@ def preview(path: str | Path, out: str | Path, styles: list[str], n_frames: int 
             cube = write_cube(Path(tmp) / f"{name}.cube", build_lut(c, style, presets["correction"]))
             mask = presets["correction"]["screen_mask"] if c.get("protect") else None
             rows.append(grab_frames(path, times, width,
-                                    f"{lut_filter(cube, mask, width)},{label(name)}"))
+                                    f"{lut_filter(cube, mask, width)},{label(name)}", exact=True))
     pad = 4
     h, w = rows[0][0].shape[:2]
     grid = np.ones(((h + pad) * len(rows) - pad, (w + pad) * n_frames - pad, 3), np.float32)
