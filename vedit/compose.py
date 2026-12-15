@@ -228,9 +228,14 @@ class FormatPlan:
 
 
 def _source_view(src_w: int, src_h: int, W: int, H: int, reframe: str) -> str:
-    """Какой вид окна для исходника без раскладки: face (за лицом), center, fit (как есть, с полями)."""
+    """Какой вид окна для исходника без раскладки: face (за лицом), center, fit (как есть, с полями),
+    blur (как есть, по бокам — размытый он же: горизонтальный кадр из более узкого исходника)."""
     same = abs((src_w / src_h) / (W / H) - 1) < SAME_ASPECT
-    if same or reframe == "off":
+    if same:
+        return "fit"
+    if W > H and src_w / src_h < W / H:
+        return "blur"   # 16:9 из вертикального: вертикаль не режем в горизонталь
+    if reframe == "off":
         return "fit"
     return "face" if reframe == "auto" else "center"
 
@@ -329,13 +334,15 @@ def plan_format(plan: dict, jobs: list, W: int, H: int, fps: int, *, reframe: st
 
     # панели; без раскладки вид зависит от исходника — считаем по первому (ниже — по каждому)
     panels, lay = build_panels(layout, W, H, cfg, "face", main_role)
-
+    if layout is None and any(_source_view(*sizes[p], W, H, reframe) == "blur" for p in sources.values()):
+        lay["background"] = "blur"  # 16:9 из вертикального: по бокам — размытый кадр, а не поля
     def file_of(panel: Panel, tag: str) -> tuple[str, float]:
         return (sources[tag], 0.0) if panel.source == "main" else companions[tag]
 
     def view_of(panel: Panel, path: str) -> str:
         if layout is None:
-            return _source_view(*sizes[path], W, H, reframe)
+            v = _source_view(*sizes[path], W, H, reframe)
+            return "fit" if v == "blur" else v
         return panel.view
 
     # зумы на акцентах

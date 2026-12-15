@@ -121,13 +121,26 @@ def parse_drops(items: list[str]) -> dict[str, set[int]]:
     return out
 
 
-def parse_select(spec: str) -> tuple[str, float | None, float | None]:
-    """'a' | 'a:12.5-40' | 'a:12.5-' | 'a:-40' → (тег, начало, конец) в секундах."""
+def parse_select(spec: str) -> tuple[str, float | None, float | None, bool]:
+    """'a' | 'a:12.5-40' | 'a:12.5-' | 'a:-40' | 'a:12-40=keep' → (тег, начало, конец, keep).
+
+    keep — кусок целиком, как в исходнике: паузы не вырезаются, границы не уточняются
+    (реакция, глоток, показ товара — пауза и есть содержание).
+    """
+    spec, _, flag = spec.partition("=")
+    if flag and flag.strip() != "keep":
+        raise ValueError(f"--select {spec}={flag}: после «=» бывает только keep")
+    keep = bool(flag)
     if ":" not in spec:
-        return spec, None, None
+        if keep:
+            raise ValueError(f"--select {spec}=keep: укажите отрезок, например {spec}:12-18=keep")
+        return spec, None, None, False
     tag, rng = spec.rsplit(":", 1)
     a, b = rng.split("-", 1)
-    return tag, (float(a) if a else None), (float(b) if b else None)
+    lo, hi = (float(a) if a else None), (float(b) if b else None)
+    if keep and (lo is None or hi is None):
+        raise ValueError(f"--select {spec}=keep: нужны оба края отрезка")
+    return tag, lo, hi, keep
 
 
 # ---------- построение плана ----------
@@ -208,17 +221,22 @@ def build_plan(transcripts: list[dict], selects: list[str] | None = None,
                 removed_fillers.append(f"{tag}:{f['text']}")
 
     order = selects or list(by_tag)
-    clips, pauses = [], 0
+    clips, pauses, sel_stats = [], 0, []
     for spec in order:
-        tag, lo, hi = parse_select(spec)
+        tag, lo, hi, keep = parse_select(spec)
         if tag not in by_tag:
             raise ValueError(f"--select: нет исходника «{tag}»; есть {sorted(by_tag)}")
         t = by_tag[tag]
         lo = 0.0 if lo is None else lo
         hi = t["duration"] if hi is None else min(hi, t["duration"])
-        part, n = _clips_for_range(t["words"], drops.get(tag, set()), lo, hi, max_gap, pad)
-        clips += [{"src": tag, "start": round(a, 3), "end": round(b, 3)} for a, b in part]
+        if keep:
+            part, n = ([[lo, hi]] if hi - lo >= MIN_CLIP else []), 0
+        else:
+            part, n = _clips_for_range(t["words"], drops.get(tag, set()), lo, hi, max_gap, pad)
+        clips += [{"src": tag, "start": round(a, 3), "end": round(b, 3), **({"keep": True} if keep else {})}
+                  for a, b in part]
         pauses += n
+        sel_stats.append({"select": spec, "seconds": round(sum(b - a for a, b in part), 2)})
 
     dur_in = sum(t["duration"] for t in transcripts)
     dur_out = sum(c["end"] - c["start"] for c in clips)
@@ -234,5 +252,81 @@ def build_plan(transcripts: list[dict], selects: list[str] | None = None,
             "seconds_cut": round(dur_in - dur_out, 2),
             "long_pauses_cut": pauses,
             "fillers_cut": removed_fillers,
+            **({"selects": sel_stats} if selects else {}),
         },
     }
+
+
+# ---------- длительность (vedit length, plan --target) ----------
+
+TEMPOS = {"динамичный": 0.25, "обычный": 0.40, "спокойный": 0.60}  # --max-gap для темпа (скилл, шаг 3)
+SPEECH_JOIN = 0.15  # паузы короче внутри «чистой речи» не считаются паузами
+
+
+def speech_seconds(transcript: dict, fillers: Fillers) -> float:
+    """Чистая речь: слова без «э/эм», паузы короче SPEECH_JOIN склеены, длинные — выброшены."""
+    hidden = {i for f in find_fillers(transcript["words"], fillers) if f["kind"] == "always" for i in f["ids"]}
+    total, cur = 0.0, None
+    for w in transcript["words"]:
+        if w["i"] in hidden:
+            continue
+        if cur and w["start"] - cur[1] <= SPEECH_JOIN:
+            cur[1] = max(cur[1], w["end"])
+            continue
+        if cur:
+            total += cur[1] - cur[0]
+        cur = [w["start"], w["end"]]
+    if cur:
+        total += cur[1] - cur[0]
+    return total
+
+
+def length_report(transcripts: list[dict], selects: list[str] | None = None,
+                  drops: dict[str, set[int]] | None = None, fillers: Fillers | None = None,
+                  max_gaps: dict[str, float] | None = None, pad: float = DEFAULT_PAD,
+                  platforms: list[dict] | None = None) -> dict:
+    """Сколько длится исходник, чистая речь и ролик после вырезки пауз при каждом темпе.
+
+    С --select — то же для выбранных кусков (и по каждому куску отдельно): так считаются варианты
+    длительности «что войдёт». Границы по громкости здесь не уточняются (быстро, без звука):
+    готовый план обычно короче на 0–5 %.
+    """
+    fillers = fillers or load_fillers()
+    max_gaps = max_gaps or TEMPOS
+    src = sum(t["duration"] for t in transcripts)
+    speech = sum(speech_seconds(t, fillers) for t in transcripts)
+    tempos = {}
+    for name, gap in max_gaps.items():
+        p = build_plan(transcripts, selects, drops, fillers, max_gap=gap, pad=pad)
+        tempos[name] = {"max_gap": gap, "seconds": p["stats"]["duration_out"]}
+        if selects:
+            tempos[name]["selects"] = p["stats"]["selects"]
+    out = {"source_seconds": round(src, 2), "speech_seconds": round(speech, 2), "tempos": tempos}
+    if platforms:
+        out["platforms"] = {p["name"]: {"title": p["title"], "limit": p.get("limit"), "sweet": p.get("sweet")}
+                            for p in platforms}
+    out["line"] = length_line(out)
+    return out
+
+
+def length_line(rep: dict) -> str:
+    t = " · ".join(f"{k} {v['seconds']:.0f} с" for k, v in rep["tempos"].items())
+    line = (f"Исходник {rep['source_seconds']:.0f} с · чистая речь {rep['speech_seconds']:.0f} с · "
+            f"после вырезки пауз и паразитов: {t}")
+    for p in (rep.get("platforms") or {}).values():
+        sw = p["sweet"]
+        line += f" · {p['title']}: до {p['limit']} с" + (f", лучше {sw[0]}–{sw[1]} с" if sw else "")
+    return line
+
+
+def target_report(duration: float, target: float, max_gap: float) -> dict:
+    """plan --target: итог против цели; > 10 % мимо — подсказка, что делать."""
+    diff = (duration - target) / target
+    rep = {"target": target, "duration": round(duration, 2), "diff_seconds": round(duration - target, 2),
+           "diff_pct": round(diff * 100, 1), "ok": abs(diff) <= 0.10}
+    if diff > 0.10:
+        rep["hint"] = ("длиннее цели: убери блок из --select (самый слабый пункт, историю, повтор)"
+                       + (f" или ускорь темп (--max-gap {max(0.25, max_gap - 0.15):.2f})" if max_gap > 0.25 else ""))
+    elif diff < -0.10:
+        rep["hint"] = "короче цели: верни блок в --select или замедли темп (--max-gap больше)"
+    return rep

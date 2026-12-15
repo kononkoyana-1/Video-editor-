@@ -16,7 +16,29 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 # Подсказка в таком же стиле заставляет его писать речь дословно, с паразитами.
 VERBATIM_PROMPT = "Ну, э-э, короче, вот. Эм, значит, мы, ну, как бы начнём. Мм, типа, в общем, да."
 
-DEFAULT_MODEL = os.environ.get("VEDIT_WHISPER_MODEL", "small")
+DEFAULT_MODEL = "small"   # чистая запись: быстро и достаточно точно
+NOISY_MODEL = "medium"    # шумная (бар, улица): small путает слова, medium на CPU лишь ~1.2× дольше
+
+
+def choose_model(path: str | Path, explicit: str | None = None) -> tuple[str, str]:
+    """Модель Whisper и почему она. Явная (--model, VEDIT_WHISPER_MODEL) — всегда она.
+
+    Иначе — по шуму: громкая речь над фоном меньше audio.NOISY_SNR дБ (тот же порог, что у обработки
+    звука и уточнения границ) — medium, иначе small.
+    """
+    explicit = explicit or os.environ.get("VEDIT_WHISPER_MODEL")
+    if explicit:
+        return explicit, "задана явно"
+    from .audio import NOISY_SNR, levels
+    lv = levels(path)
+    if lv is None:
+        return DEFAULT_MODEL, "уровень шума не измерить (короткий файл или нет звука)"
+    floor, speech = lv
+    snr = speech - floor
+    if snr < NOISY_SNR:
+        return NOISY_MODEL, (f"шумная запись: речь над фоном {snr:.1f} дБ (< {NOISY_SNR}) — "
+                             f"{NOISY_MODEL} точнее в шуме")
+    return DEFAULT_MODEL, f"речь над фоном {snr:.1f} дБ (≥ {NOISY_SNR}) — {DEFAULT_MODEL} хватает"
 
 
 def load_audio(path: str | Path, sr: int = 16000):

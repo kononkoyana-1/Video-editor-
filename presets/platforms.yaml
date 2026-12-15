@@ -1,0 +1,115 @@
+# Пресеты платформ (этап 6): размер, длительность, безопасные зоны, громкость, кодек, обложка.
+# Используют: vedit length (лимиты и «сладкая зона» для выбора длительности), vedit subs --platform
+# (стиль и зоны субтитров), vedit export (пакетная сборка и отчёт об опасных зонах).
+#
+# Проверено 2026-12-15 поиском по справкам (сами страницы справок из облака не открылись — сверено по
+# выдержкам поисковой выдачи). Пометки: [офиц.] — число есть в выдержке из официальной справки;
+# [пересказ] — официальная страница названа, но число известно только по сторонним пересказам;
+# [нет] — официального числа нет, взято консервативное значение (больше запас, короче ролик).
+#
+# Зоны (safe) — доли кадра от края, которые закрывает интерфейс: top — ник, кнопки сверху;
+# bottom — подпись, музыка, кнопка; right — колонка иконок (лайк, комментарий, поделиться); left — край.
+# Субтитры ставятся над нижней зоной (bottom + subs_gap), лицо и субтитры в зонах — предупреждение в отчёте.
+#
+# Длительность: limit — сколько можно (с); sweet — рекомендуемый диапазон [от, до] для выбора длины (1.2).
+#
+# Общие источники:
+#  - [пересказ] Meta Ads Guide, Instagram Reels: 9:16, безопасная зона 14 % сверху, 35 % снизу, 6 % по
+#    бокам (для рекламы; для обычных Reels Meta чисел не публикует) —
+#    https://www.facebook.com/business/ads-guide/update/video/instagram-reels
+#  - Instagram Help «Reels Resolution and Size» — https://help.instagram.com/1038071743007909
+#  - [офиц.] YouTube «Understand three-minute YouTube Shorts» (вертикальные/квадратные до 3 мин — Shorts) —
+#    https://support.google.com/youtube/answer/15424877
+#  - [офиц.] YouTube «Recommended upload encoding settings» (MP4, H.264 High, AAC-LC 48 кГц, 1080p SDR
+#    8 Мбит/с при 24–30 к/с и 12 Мбит/с при 48–60; moov в начале файла) —
+#    https://support.google.com/youtube/answer/1722171
+#  - Google Ads «About video ad specs» / universal safe zones (зоны 9:16 даны картинкой, без чисел в
+#    тексте) — https://support.google.com/google-ads/answer/13547298 ,
+#    https://services.google.com/fh/files/misc/universalsafezones-youtube.pdf
+#  - TikTok Ads Help: зоны выдаются архивом-шаблоном, чисел в тексте справки нет —
+#    https://ads.tiktok.com/help/article/tiktok-reservation-topview
+#  - [нет] Громкость: ни одна из платформ не публикует официальную цель в LUFS. YouTube нормализует громкие
+#    ролики вниз (по замерам «Stats for nerds» — около −14 LUFS), тихие не поднимает. Поэтому для всех
+#    −14 LUFS / −1 dBTP (как presets/audio.yaml): консервативно — громко, но без пережатия и клиппинга.
+
+defaults:
+  subs_gap: 0.02          # зазор между нижней зоной и низом субтитров, доля высоты
+  video: {codec: libx264, profile: high, preset: medium, crf: 18, maxrate: 12M, bufsize: 24M,
+          pix_fmt: yuv420p, faststart: true}
+  audio: {codec: aac, rate: 48000, bitrate: 192k}
+  loudness: {I: -14, TP: -1}
+  cover: {window: 3.0, min_face: 0.08}   # обложка — кадр из первых N с (хук) с самым крупным лицом
+
+reels:
+  title: Instagram Reels
+  width: 1080
+  height: 1920
+  fps: 30
+  # Лимит: [пересказ] Instagram с 2025 г. — Reels до 3 мин (длиннее можно загрузить, но в рекомендации не
+  # попадают). Официальной «сладкой зоны» нет — консервативно 15–60 с.
+  limit: 180
+  sweet: [15, 60]
+  subs_style: reels
+  # [пересказ] top/bottom/left — Meta Ads Guide (14 % / 35 % / 6 %). Колонка иконок справа шире 6 %: официального
+  # числа нет, консервативно 12 %.
+  safe: {top: 0.14, bottom: 0.35, left: 0.06, right: 0.12}
+
+tiktok:
+  title: TikTok
+  width: 1080
+  height: 1920
+  fps: 30
+  # Лимит: [пересказ] загрузка до 10 мин (TikTok подтвердил TechCrunch, 2022; в справке официального числа на
+  # момент проверки не нашёл; часть аккаунтов — до 60 мин). Берём 600.
+  # «Сладкая зона»: [пересказ] TikTok для рекламы In-Feed рекомендует 21–34 с; для обычных роликов официального
+  # нет — консервативно 15–60 с.
+  limit: 600
+  sweet: [15, 60]
+  subs_style: reels
+  # [нет] Официальных чисел в тексте нет (только шаблон-архив). По замерам шаблона In-Feed 1080×1920:
+  # сверху ~192 px, снизу ~538 px, справа ~151 px, слева ~65 px; округлено в большую сторону.
+  safe: {top: 0.10, bottom: 0.28, left: 0.06, right: 0.15}
+
+shorts:
+  title: YouTube Shorts
+  width: 1080
+  height: 1920
+  fps: 30
+  # Лимит: [офиц.] до 3 мин ( support.google.com/youtube/answer/15424877). «Сладкой зоны» нет —
+  # консервативно 15–60 с.
+  limit: 180
+  sweet: [15, 60]
+  subs_style: reels
+  # [нет] Google даёт зоны 9:16 только картинкой (universal safe zones). Консервативно, с запасом над
+  # описанием, названием канала и кнопкой подписки, справа — колонка иконок.
+  safe: {top: 0.12, bottom: 0.30, left: 0.06, right: 0.15}
+
+youtube:
+  title: YouTube 16:9
+  width: 1920
+  height: 1080
+  fps: null               # как у исходника: YouTube советует загружать с частотой съёмки
+  # Лимит: [пересказ] без подтверждения аккаунта — 15 мин (support.google.com/youtube/answer/71673;
+  # страница не открылась, число по памяти справки — консервативно).
+  # «Сладкой зоны» для 16:9 нет — длина по содержанию.
+  limit: 900
+  sweet: null
+  subs_style: youtube
+  # [нет] Во время просмотра поверх кадра — полоса прогресса и кнопки снизу. Официального числа нет,
+  # консервативно 10 % снизу; по краям — 5 % (обрезка на ТВ/«заполнить экран»).
+  safe: {top: 0.05, bottom: 0.10, left: 0.05, right: 0.05}
+  video: {maxrate: 16M, bufsize: 32M}
+  audio: {bitrate: 384k}  # YouTube: стерео 384 кбит/с
+
+vk_clips:
+  title: VK Клипы
+  width: 1080
+  height: 1920
+  fps: 30
+  # [нет] Официальной справки с числами не нашёл (vk.ru/@vkclips-pamyatka — без лимитов). По сторонним
+  # источникам (eLama, Sostav) — 1080×1920, до 3 мин. Берём 180 и консервативные 15–60 с.
+  limit: 180
+  sweet: [15, 60]
+  subs_style: reels
+  # Официальных зон нет — консервативно, максимум из Reels / TikTok / Shorts.
+  safe: {top: 0.15, bottom: 0.35, left: 0.06, right: 0.15}

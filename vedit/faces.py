@@ -33,7 +33,7 @@ FPS = 5.0           # сколько раз в секунду смотреть
 DECODE_H = 480      # высота кадра для детекции
 MIN_SCORE = 0.5
 MIN_FACE = 0.04     # лицо ниже 4 % высоты кадра — «слишком мелкое», не считается
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: поворот головы (turn)
 
 
 def cache_dir() -> Path:
@@ -99,10 +99,12 @@ class _Detector:
                 b = d.bounding_box
                 kp = d.keypoints or []
                 eye = (kp[0].y + kp[1].y) / 2 * ch if len(kp) >= 2 else b.origin_y + b.height * 0.4
+                # поворот: нос (точка 2) левее/правее центра рамки, в ширинах рамки (+ — смотрит вправо)
+                turn = ((kp[2].x * cw - (b.origin_x + b.width / 2)) / max(b.width, 1)) if len(kp) >= 3 else 0.0
                 found.append({
                     "x": (x0 + b.origin_x + b.width / 2) / w, "y": (y0 + b.origin_y + b.height / 2) / h,
                     "w": b.width / w, "h": b.height / h, "eye_y": (y0 + eye) / h,
-                    "score": float(d.categories[0].score),
+                    "score": float(d.categories[0].score), "turn": round(float(turn), 3),
                 })
         return nms(found)
 
@@ -181,20 +183,41 @@ def merge_ranges(ranges: list[tuple[float, float]], margin: float = 1.0) -> list
     return [(round(a, 2), round(b, 2)) for a, b in out]
 
 
+_MEMO: dict[tuple[str, float], list[dict]] = {}  # анализы этого процесса: export считает лица один раз
+
+
+def _covers(res: dict, ranges: list[tuple[float, float]] | None) -> bool:
+    """Покрывает ли готовый анализ все запрошенные отрезки."""
+    have = res.get("ranges")
+    if have is None:
+        return True
+    if ranges is None:
+        return False
+    return all(any(a >= x - 1e-6 and b <= y + 1e-6 for x, y in have) for a, b in ranges)
+
+
 def detect(path: str | Path, fps: float = FPS, ranges: list[tuple[float, float]] | None = None,
            use_cache: bool = True) -> dict:
     """Лица по всему файлу (или по отрезкам ranges) → {"width", "height", "duration", "fps", "samples"}.
 
-    samples: [{"t": c, "faces": [...]}], лица по убыванию размера.
+    samples: [{"t": c, "faces": [...]}], лица по убыванию размера. Анализ, уже сделанный в этом
+    процессе на более широких отрезках (export: объединение кусков всех версий), переиспользуется.
     """
     path = Path(path)
+    memo_key = (str(path.resolve()), fps)
+    if use_cache:
+        for res in _MEMO.get(memo_key, []):
+            if _covers(res, ranges):
+                return res
     cdir = cache_dir() / "faces"
     keys = [_key(path, fps, None)] + ([_key(path, fps, ranges)] if ranges else [])
     if use_cache:
         for k in keys:  # полный анализ файла годится для любых отрезков
             f = cdir / f"{k}.json"
             if f.exists():
-                return json.loads(f.read_text(encoding="utf-8"))
+                res = json.loads(f.read_text(encoding="utf-8"))
+                _MEMO.setdefault(memo_key, []).append(res)
+                return res
     info = probe(path)
     height = min(DECODE_H, info.height) // 2 * 2
     width = max(2, round(height * info.width / info.height / 2) * 2)
@@ -214,6 +237,7 @@ def detect(path: str | Path, fps: float = FPS, ranges: list[tuple[float, float]]
            "duration": round(info.duration, 3), "fps": fps, "ranges": ranges, "samples": samples}
     cdir.mkdir(parents=True, exist_ok=True)
     (cdir / f"{keys[-1]}.json").write_text(json.dumps(res), encoding="utf-8")
+    _MEMO.setdefault(memo_key, []).append(res)
     return res
 
 

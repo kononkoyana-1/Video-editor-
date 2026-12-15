@@ -51,3 +51,44 @@ def frame_preview(path: str | Path, out: str | Path, n: int = 4, width: int = 10
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out), cv2.cvtColor(grid, cv2.COLOR_RGB2BGR))
     return Path(out)
+
+
+def zones_sheet(files: list[str | Path], out: str | Path, n: int = 3, platforms: list[dict] | None = None,
+                height: int = 480) -> Path:
+    """Сетка: по строке на версию, по n кадров — с опасными зонами платформы (красным) и подписью.
+
+    Платформа — из имени файла (reels.mp4, tiktok.mp4…) или по порядку из platforms.
+    """
+    import cv2
+    from . import platforms as pf
+    from .look import frame_times, grab_frames
+    rows = []
+    for k, path in enumerate(files):
+        p = platforms[k] if platforms else pf.get(Path(path).stem.split("_")[0])
+        info = probe(path)
+        times = frame_times(info.duration, n)
+        w = max(2, round(height * info.width / info.height))
+        thumbs = grab_frames(path, times, w, exact=True)
+        cells = []
+        for t, img in zip(times, thumbs):
+            img = (img * 255).astype(np.uint8).copy()
+            th, tw = img.shape[:2]
+            over = img.copy()
+            for x0, y0, x1, y1 in pf.zone_rects(p, tw, th).values():
+                cv2.rectangle(over, (int(x0), int(y0)), (int(x1), int(y1)), (230, 40, 40), -1)
+            img = cv2.addWeighted(over, 0.35, img, 0.65, 0)
+            s = p["safe"]
+            cv2.rectangle(img, (int(s["left"] * tw), int(s["top"] * th)),
+                          (int((1 - s["right"]) * tw), int((1 - s["bottom"]) * th)), (255, 60, 60), 1)
+            label = f"{p['name']} {int(t // 60)}:{t % 60:04.1f}"
+            cv2.putText(img, label, (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+            cv2.putText(img, label, (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+            cells += [img, np.full((th, 6, 3), 255, np.uint8)]
+        rows.append(np.concatenate(cells[:-1], axis=1))
+    width = max(r.shape[1] for r in rows)
+    rows = [np.pad(r, ((0, 0), (0, width - r.shape[1]), (0, 0)), constant_values=255) for r in rows]
+    sep = np.full((6, width, 3), 255, np.uint8)
+    grid = np.concatenate(sum(([r, sep] for r in rows), [])[:-1], axis=0)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out), cv2.cvtColor(grid, cv2.COLOR_RGB2BGR))
+    return Path(out)

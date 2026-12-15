@@ -25,6 +25,21 @@ from dataclasses import dataclass
 import numpy as np
 
 HEAD_ABOVE_BOX = 0.35  # рамка BlazeFace — от бровей до подбородка; макушка выше на ~треть высоты рамки
+# Рамка BlazeFace — только лицо. В профиль затылок и волосы торчат за рамку в сторону, противоположную
+# носу: на живом видео у человека в профиль у края кадра срезались волосы.
+PROFILE_TURN = 0.12  # нос смещён от центра рамки больше чем на столько её ширины — голова повёрнута
+HAIR_BACK = 0.6      # тогда добавляем со стороны затылка столько ширин рамки
+
+
+def face_extent(f: dict) -> tuple[float, float]:
+    """Горизонтальные края головы (доли кадра): рамка лица + затылок, если голова повёрнута."""
+    x0, x1 = f["x"] - f["w"] / 2, f["x"] + f["w"] / 2
+    turn = f.get("turn", 0.0)
+    if turn > PROFILE_TURN:
+        x0 -= HAIR_BACK * f["w"]     # смотрит вправо — затылок слева
+    elif turn < -PROFILE_TURN:
+        x1 += HAIR_BACK * f["w"]
+    return x0, x1
 
 
 # ---------- окно ----------
@@ -73,8 +88,8 @@ def subject_of(faces: list[dict], W: float, H: float, vw: float, prev_x: float |
     big = max(f["h"] for f in faces)
     faces = [f for f in faces if f["h"] >= 0.5 * big]  # мелкие лица на фоне не в счёт
     if len(faces) >= 2:
-        x0 = min(f["x"] - f["w"] / 2 for f in faces) * W
-        x1 = max(f["x"] + f["w"] / 2 for f in faces) * W
+        x0 = min(face_extent(f)[0] for f in faces) * W
+        x1 = max(face_extent(f)[1] for f in faces) * W
         if (x1 - x0) * (1 + 2 * margin) <= vw:
             return ((x0 + x1) / 2, float(np.mean([f["eye_y"] for f in faces])) * H,
                     min(f["y"] - f["h"] * (0.5 + HEAD_ABOVE_BOX) for f in faces) * H)

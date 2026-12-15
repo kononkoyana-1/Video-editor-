@@ -145,14 +145,15 @@ def refine_plan(plan: dict, transcripts: dict[str, dict], envelopes: dict[str, E
     noisy = {tag: round(e.snr, 1) for tag, e in envelopes.items() if e is not None and len(e.db) and e.noisy}
     for c in plan["clips"]:
         env = envelopes.get(c["src"])
-        if env is None or not len(env.db) or c["src"] in noisy:
+        if c.get("keep") or env is None or not len(env.db) or c["src"] in noisy:
             out.append(c)
             continue
         parts = refine_clip(c["start"], c["end"], env, transcripts[c["src"]]["words"], pad, max_gap)
         splits += len(parts) - 1
         changed += parts != [(c["start"], c["end"])]
         for s, e in parts:
-            if out and out[-1]["src"] == c["src"] and s <= out[-1]["end"] + 1e-3 and s >= out[-1]["start"]:
+            if (out and out[-1]["src"] == c["src"] and not out[-1].get("keep")
+                    and s <= out[-1]["end"] + 1e-3 and s >= out[-1]["start"]):
                 out[-1]["end"] = max(out[-1]["end"], e)  # сомкнулись с предыдущим — склеиваем
             elif e - s >= 0.1:
                 out.append({"src": c["src"], "start": s, "end": e})

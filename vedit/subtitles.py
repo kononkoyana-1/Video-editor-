@@ -138,7 +138,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,{style['font']},{round(style['size'] * k)},{_color(style['color'])},{_color(style['color'])},{_color(style['outline_color'], style.get('box_alpha', 0.0) if box else 0.0)},{back},0,0,0,0,100,100,0,0,{3 if box else 1},{round(style['outline'] * k)},{round(style.get('shadow', 0) * k)},2,{round(width * style['margin_h'])},{round(width * style['margin_h'])},{round(height * style['margin_v'])},204
+Style: Main,{style['font']},{round(style['size'] * k)},{_color(style['color'])},{_color(style['color'])},{_color(style['outline_color'], style.get('box_alpha', 0.0) if box else 0.0)},{back},0,0,0,0,100,100,0,0,{3 if box else 1},{round(style['outline'] * k)},{round(style.get('shadow', 0) * k)},2,{round(width * style.get('margin_l', style['margin_h']))},{round(width * style.get('margin_r', style['margin_h']))},{round(height * style['margin_v'])},204
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -177,17 +177,50 @@ def preview(groups: list[list[dict]], style: dict) -> str:
     return "\n".join(out)
 
 
+CHAR_W = 0.62  # ширина знака Montserrat ExtraBold в кеглях (заглавные — шире)
+
+
+def _margins(style: dict) -> tuple[float, float]:
+    return style.get("margin_l", style["margin_h"]), style.get("margin_r", style["margin_h"])
+
+
 def text_lines(style: dict, width: int) -> int:
     """Сколько строк займёт самая длинная группа (ширина знака Montserrat ExtraBold ≈ 0.62 кегля)."""
     k = width / style["ref_width"]
-    room = width * (1 - 2 * style["margin_h"])
-    return max(1, math.ceil(style["max_chars"] * 0.62 * style["size"] * k / room))
+    ml, mr = _margins(style)
+    room = width * (1 - ml - mr)
+    return max(1, math.ceil(style["max_chars"] * CHAR_W * style["size"] * k / room))
 
 
-def make_subs(plan: dict, out: str | Path, style_name: str | None, width: int, height: int,
-              fps: int, fixes: dict[str, dict[int, str]] | None = None,
-              layout: str | None = None) -> tuple[str, list]:
-    style = dict(load_style(style_name or default_style(width, height)))
+def subs_rect(style: dict, width: int, height: int, chars: int | None = None) -> tuple[float, float, float, float]:
+    """Где окажется самая длинная группа субтитров (x0, y0, x1, y1), px — для проверки зон."""
+    from .compose import subs_box
+    k = width / style["ref_width"]
+    ml, mr = _margins(style)
+    lines = text_lines(style, width)
+    y0, y1 = subs_box(style, style["margin_v"], width, height, lines)
+    room_x0, room_x1 = width * ml, width * (1 - mr)
+    text_w = min(room_x1 - room_x0, (chars or style["max_chars"]) * CHAR_W * style["size"] * k)
+    mid = (room_x0 + room_x1) / 2
+    return mid - text_w / 2, y0, mid + text_w / 2, y1
+
+
+def platform_style(platform: dict, style_name: str | None = None) -> tuple[str, dict]:
+    """Стиль субтитров под платформу: её стиль по умолчанию и поля по её безопасным зонам."""
+    from .platforms import subs_overrides
+    name = style_name or platform["subs_style"]
+    return name, {**load_style(name), **subs_overrides(platform)}
+
+
+def resolve_style(style_name: str | None, width: int, height: int, layout: str | None = None,
+                  platform: dict | None = None, highlight: bool | None = None) -> dict:
+    """Итоговый стиль: стиль (или стиль платформы с её зонами) → подсветка → полоса раскладки."""
+    if platform is not None:
+        _, style = platform_style(platform, style_name)
+    else:
+        style = dict(load_style(style_name or default_style(width, height)))
+    if highlight is False:
+        style["highlight"] = None
     if layout:
         # раскладка «экран + камера»: субтитры — в свободную полосу между панелями
         from .compose import build_panels, load_format, subs_margin
@@ -195,6 +228,14 @@ def make_subs(plan: dict, out: str | Path, style_name: str | None, width: int, h
         if lay["subs_band"]:
             style["margin_v"] = subs_margin(style, lay["subs_band"], width, height,
                                             text_lines(style, width))
+    return style
+
+
+def make_subs(plan: dict, out: str | Path, style_name: str | None, width: int, height: int,
+              fps: int, fixes: dict[str, dict[int, str]] | None = None,
+              layout: str | None = None, platform: dict | None = None,
+              highlight: bool | None = None) -> tuple[str, list]:
+    style = resolve_style(style_name, width, height, layout, platform, highlight)
     groups = group_words(output_words(plan, fps, fixes), style)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(build_ass(groups, style, width, height), encoding="utf-8")
