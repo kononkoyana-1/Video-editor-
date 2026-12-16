@@ -257,6 +257,21 @@ def test_verify_audio_redoes_once(monkeypatch, tmp_path):
     assert calls["redo"] == 1 and "retry" not in rep2
 
 
+
+def test_verify_audio_silent_source_no_retry(monkeypatch, tmp_path):
+    """Беззвучный план: −inf LUFS — не промах, звук не пересобирается."""
+    from vedit import audio as au
+    from vedit import render as rd
+    monkeypatch.setattr(au, "loudness", lambda o: {"integrated_lufs": float("-inf"),
+                                                   "true_peak_dbtp": float("-inf"), "lra_lu": 0})
+    rep = {"target": {"I": -14, "TP": -1}, "silent": "нет звука"}
+    rd.verify_audio([tmp_path / "a.mp4"], rep, lambda: pytest.fail("redo"), str(tmp_path))
+    assert rep["ok"] and "retry" not in rep
+    monkeypatch.setattr(au, "loudness", lambda o: {"integrated_lufs": -20.0, "true_peak_dbtp": -1, "lra_lu": 0})
+    rd.verify_audio([tmp_path / "a.mp4"], rep, lambda: pytest.fail("redo"), str(tmp_path))
+    assert not rep["ok"]
+
+
 # ---------- пакетный экспорт ----------
 
 def _small(name, **kw):
@@ -348,3 +363,19 @@ def test_export_separate_plan_per_platform(project):
                  audio="raw", look="off", reframe="center", cover=False, subs=False)
     assert rep["shared"]["plans"] == 2 and rep["shared"]["sounds"] == 2
     assert probe(d / "out3" / "shorts.mp4").duration < probe(d / "out3" / "reels.mp4").duration - 1
+
+
+def test_render_silent_source_stays_silent(tmp_path):
+    """Анимация без звука: дорожка остаётся тишиной, а не шумом, поднятым до −14 LUFS."""
+    import subprocess
+
+    from vedit import audio as au
+    from vedit import render as rd
+    src = tmp_path / "anim.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x128:r=30:d=2",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2", "-shortest",
+                    "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
+    plan = {"sources": {"a": str(src)}, "clips": [{"src": "a", "start": 0, "end": 1}, {"src": "a", "start": 1, "end": 2}]}
+    rep = rd.render(plan, tmp_path / "out.mp4", audio="raw", look="off", reframe="off")
+    assert rep["audio"]["silent"] and rep["audio"]["ok"] and "retry" not in rep["audio"]
+    assert au.loudness(tmp_path / "out.mp4")["integrated_lufs"] <= au.SILENT_LUFS

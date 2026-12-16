@@ -107,6 +107,20 @@ def test_prepare_iterates_gain_until_target(monkeypatch):
     assert 2 < len(calls) <= 5
 
 
+def test_prepare_leaves_silence_silent(monkeypatch):
+    """Беззвучный исходник: без loudnorm и подъёма, иначе цифровой ноль станет громким шумом."""
+    calls = []
+
+    def fake_measure(args, chain, target, cwd=None):
+        calls.append(chain)
+        return {"input_i": "-inf", "input_tp": "-inf", "input_lra": "0", "input_thresh": "-70",
+                "target_offset": "inf"}
+    monkeypatch.setattr(au, "measure", fake_measure)
+    af, first, measured = au.prepare(["-i", "x"], "highpass=f=80", TARGET)
+    assert af == "highpass=f=80,aresample=48000" and len(calls) == 1
+    assert au.is_silent(first) and not au.is_silent({"input_i": "-40"})
+
+
 def test_prepare_without_limiter_when_peaks_fit(monkeypatch):
     monkeypatch.setattr(au, "measure", lambda *a, **k: {
         "input_i": "-18", "input_tp": "-9", "input_lra": "5", "input_thresh": "-28", "target_offset": "0"})

@@ -267,9 +267,11 @@ def process_audio(parts: list[str], jobs: list, sources: dict, infos: dict, tmp:
            **({"noisy": "шумная запись: без экспандера пауз, порог выравнивателя — между фоном и речью"}
               if snr is not None and snr < au.NOISY_SNR else {}),
            "latency_ms": round(lag * 1000, 1),
-           "loudnorm_mode": au.parse_loudnorm(log).get("normalization_type"),
+           "loudnorm_mode": None if au.is_silent(before) else au.parse_loudnorm(log).get("normalization_type"),
            "target": {"I": target["I"], "TP": target["TP"]},
            "before": {"lufs": float(before["input_i"]), "peak_dbtp": float(before["input_tp"])},
+           **({"silent": "в исходниках нет звука: громкость не поднималась, дорожка остаётся тишиной"}
+              if au.is_silent(before) else {}),
            "time_s": round(time.time() - t0, 1)}
     return wav, rep
 
@@ -334,6 +336,13 @@ def verify_audio(outs: list[Path], audio_rep: dict, redo, tmp: str, audio_enc: d
     Сбой ловился так: 1 рендер из 9 одного плана дал −15.94 LUFS вместо −14.01 (причина не найдена).
     """
     target = audio_rep["target"]
+    if audio_rep.get("silent"):
+        # Тишину до −14 LUFS не поднять (и не нужно); проверяем только, что она тишиной и осталась.
+        from .audio import SILENT_LUFS, loudness
+        after = {Path(o).name: loudness(o) for o in outs}
+        audio_rep["after"] = after if len(outs) > 1 else after[Path(outs[0]).name]
+        audio_rep["ok"] = all(m["integrated_lufs"] <= SILENT_LUFS for m in after.values())
+        return
     checks = {str(o): check_loudness(o, target) for o in outs}
     bad = [o for o in outs if not checks[str(o)][1]]
     if bad:

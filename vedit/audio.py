@@ -42,6 +42,7 @@ GATE_OVER_FLOOR = 10  # дБ над уровнем шума: ниже — пау
 NF_RANGE = (-75, -25)
 LEVELER_THRESHOLD = 15  # дБ над уровнем шума: тише — пауза, её выравниватель не трогает
 LIMIT_MARGIN = 1.0      # дБ запаса под целевым пиком: межсэмпловые пики и AAC
+SILENT_LUFS = -70.0     # тише — звука нет (порог стробирования BS.1770): громкость не поднимаем
 # Шумная запись (бар, улица): громкая речь над фоном меньше чем на столько дБ. Тогда пороги «фон + 10/15 дБ»
 # оказываются выше самой речи — экспандер и выравниватель глушат фразы (на живом видео из бара — до −40 дБ).
 # В шуме экспандер не ставится (паузы — это фон заведения, «качать» его нельзя), а порог выравнивателя —
@@ -208,6 +209,9 @@ def prepare(args: list[str], chain: str, target: dict, cwd: str | None = None,
     громкость не окажется в пределах 0.5 дБ от цели. Тогда loudnorm остаётся линейная доводка.
     """
     first = measure(args, chain, target, cwd)
+    if is_silent(first):
+        # Беззвучный исходник (анимация, экран без голоса): loudnorm раздует цифровой ноль до шума.
+        return ",".join(x for x in (chain, f"aresample={SR}") if x), first, first
     full, measured, gain = chain, first, 0.0
     ceiling = target["TP"] - LIMIT_MARGIN
     for _ in range(max_rounds):
@@ -218,6 +222,11 @@ def prepare(args: list[str], chain: str, target: dict, cwd: str | None = None,
         full = ",".join(x for x in (chain, gain_stage(gain, target)) if x)
         measured = measure(args, full, target, cwd)
     return final_filter(full, target, measured), first, measured
+
+
+def is_silent(measured: dict) -> bool:
+    """Замер loudnorm без звука: −inf или ниже порога стробирования."""
+    return float(measured["input_i"]) <= SILENT_LUFS
 
 
 def final_filter(chain: str, target: dict, measured: dict) -> str:
