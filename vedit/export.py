@@ -39,9 +39,11 @@ def _mmss(t: float) -> str:
 
 
 def check_version(out: Path, p: dict, style: dict | None, target: float | None,
-                  face_fps: float = 2.0) -> dict:
+                  face_fps: float = 2.0, subs_times: list[tuple[float, float]] | None = None) -> dict:
     """Проверки готовой версии: длительность против выбранной и лимита, субтитры и лицо в опасных
-    зонах платформы, лицо под субтитрами. Лица ищутся на готовом файле (2 раза в секунду)."""
+    зонах платформы, лицо под субтитрами. Лица ищутся на готовом файле (2 раза в секунду).
+    subs_times — когда субтитры на экране: лицо под ними считается только в эти моменты
+    (None — субтитры считаются видимыми всё время)."""
     from .faces import detect, usable
     info = probe(out)
     W, H = info.width, info.height
@@ -67,7 +69,8 @@ def check_version(out: Path, p: dict, style: dict | None, target: float | None,
                (f["x"] + f["w"] / 2) * W, (f["y"] + f["h"] / 2) * H)
         for z in pf.zones_hit(box, p, W, H, min_share=0.25):
             zone_t.setdefault(z, []).append(smp["t"])
-        if subs_box is not None and pf.overlap(box, subs_box) > 0.10:
+        shown = subs_times is None or any(a <= smp["t"] <= b for a, b in subs_times)
+        if subs_box is not None and shown and pf.overlap(box, subs_box) > 0.10:
             under_subs.append(smp["t"])
     face = {"samples": n, "with_face": faces_seen}
     if zone_t:
@@ -118,7 +121,7 @@ def export(plans: dict[str, dict], platform_list: list[dict], out_dir: str | Pat
     from . import faces as fc
     from .compose import load_format, needs_pipe, parse_pairs
     from .look import prepare_luts
-    from .subtitles import make_subs, resolve_style
+    from .subtitles import dialogue_times, make_subs, resolve_style
 
     t_all = time.time()
     out_dir = Path(out_dir)
@@ -249,7 +252,7 @@ def export(plans: dict[str, dict], platform_list: list[dict], out_dir: str | Pat
                 res["format"] = v["group"]["format"]
                 res["look"] = look_report
                 res["encode_s"] = round(time.time() - t0, 1)
-                v["ok"], v["style"], v["out"] = True, sty, out
+                v["ok"], v["style"], v["out"], v["ass"] = True, sty, out, ass
             except Exception as e:  # noqa: BLE001
                 res["error"] = f"{type(e).__name__}: {e}"
                 v["ok"] = False
@@ -284,7 +287,8 @@ def export(plans: dict[str, dict], platform_list: list[dict], out_dir: str | Pat
             continue
         res = results[v["p"]["name"]]
         try:
-            chk = check_version(v["out"], v["p"], v["style"], v["plan"].get("target"))
+            chk = check_version(v["out"], v["p"], v["style"], v["plan"].get("target"),
+                                subs_times=dialogue_times(v["ass"]) if v.get("ass") else None)
             samples = chk.pop("_faces")
             res["checks"] = chk
             if cover:

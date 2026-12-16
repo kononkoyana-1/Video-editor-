@@ -138,6 +138,19 @@ def _ts(t: float) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
+def dialogue_times(path: str | Path) -> list[tuple[float, float]]:
+    """Когда на экране есть субтитры: (начало, конец) каждой строки Dialogue в .ass, секунды."""
+    def sec(ts: str) -> float:
+        h, m, x = ts.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(x)
+    out = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.startswith("Dialogue:"):
+            f = line.split(":", 1)[1].split(",")
+            out.append((sec(f[1].strip()), sec(f[2].strip())))
+    return out
+
+
 def build_ass(groups: list[list[dict]], style: dict, width: int, height: int) -> str:
     k = width / style["ref_width"]
     box = bool(style.get("box"))

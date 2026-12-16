@@ -218,6 +218,8 @@ def summarize(frames: list[dict], cfg: dict | None = None) -> dict:
     evs = [f["ev"] for f in frames]
     s["ev_spread"] = round(float(np.max(evs) - np.min(evs)), 2)
     s["screen_recording"] = False  # уточняет analyze() по кадрам без уменьшения
+    s["night"] = (s["ev"] <= cfg.get("night_ev", -2.0)
+                  and s["crushed_pct"] >= cfg.get("night_crushed_pct", 20))
     s["bright_object"] = (s["ev"] <= cfg["bright_object_ev"]
                           and s["bright_pct"] >= cfg["bright_object_pct"])
     s["verdict"] = describe(s)
@@ -228,6 +230,8 @@ def describe(s: dict) -> str:
     parts = []
     if s.get("screen_recording"):
         parts.append("похоже на запись экрана — цвет не трогаем")
+    elif s.get("night"):
+        parts.append("ночная сцена — экспозицию и баланс не трогаем, только стиль")
     ev = s["ev"]
     if abs(ev) < 0.25:
         parts.append("экспозиция в норме")
@@ -267,6 +271,7 @@ def analyze(path: str | Path, n: int = 15, ranges: list[tuple[float, float]] | N
     s = summarize(frames, cfg)
     s["screen_recording"] = flat >= cfg["screen_flat"] and colors <= cfg["screen_colors"]
     s["bright_object"] = s["bright_object"] and not s["screen_recording"]
+    s["night"] = s["night"] and not s["screen_recording"]
     s["verdict"] = describe(s)
     s["frames"] = len(frames)
     s["per_frame"] = [{"t": t, "ev": round(f["ev"], 2), "cast": round(f["cast"], 2),
@@ -282,14 +287,17 @@ def plan_corrections(stats: dict[str, dict], weights: dict[str, float] | None = 
 
     Цель = (1 − сила) × средний сдвиг по исходникам (взвешенно по длительности).
     Для одного исходника это просто «исправить на силу%», для нескольких — ещё и выравнивание.
-    Записи экрана не трогаются и в среднее не входят. wb — сила поправки баланса белого
+    Записи экрана не трогаются и в среднее не входят. Ночные сцены (салют, огни) в среднее
+    не входят и получают нулевую поправку: темнота и цвет огней задуманы, стиль применяется. wb — сила поправки баланса белого
     вместо пресета (0 — баланс не трогать, только выравнивание экспозиции).
     """
     cfg = cfg or load_presets()["correction"]
     wb_strength = cfg["wb_strength"] if wb is None else wb
-    active = {k: v for k, v in stats.items() if not v.get("screen_recording")}
-    out = {k: {"ev": 0.0, "cast": 0.0, "tint": 0.0, "protect": False, "skip": "screen"}
-           for k in stats if k not in active}
+    active = {k: v for k, v in stats.items()
+              if not v.get("screen_recording") and not v.get("night")}
+    out = {k: {"ev": 0.0, "cast": 0.0, "tint": 0.0, "protect": False,
+               "skip": "screen" if v.get("screen_recording") else None}
+           for k, v in stats.items() if k not in active}
     if not active:
         return out
     w = {k: (weights or {}).get(k, 1.0) or 1.0 for k in active}

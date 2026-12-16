@@ -212,7 +212,9 @@ def prepare(args: list[str], chain: str, target: dict, cwd: str | None = None,
     ceiling = target["TP"] - LIMIT_MARGIN
     for _ in range(max_rounds):
         offset = target["I"] - float(measured["input_i"])
-        if float(measured["input_tp"]) + offset <= ceiling or abs(offset) <= 0.5:
+        if float(measured["input_tp"]) + offset <= ceiling:
+            break
+        if gain and abs(offset) <= 0.5:  # лимитер уже стоит, громкость у цели
             break
         gain += offset
         full = ",".join(x for x in (chain, gain_stage(gain, target)) if x)

@@ -67,8 +67,9 @@ def test_cube_file_format(tmp_path):
     assert text[5] == "0.500000 0.000000 0.000000"  # R меняется быстрее всего
 
 
-def S(ev=0.0, cast=0.0, tint=0.0, screen=False, bright=False):
-    return {"ev": ev, "cast": cast, "tint": tint, "screen_recording": screen, "bright_object": bright}
+def S(ev=0.0, cast=0.0, tint=0.0, screen=False, bright=False, night=False):
+    return {"ev": ev, "cast": cast, "tint": tint, "screen_recording": screen, "bright_object": bright,
+            "night": night}
 
 
 def test_single_source_corrected_partially():
@@ -87,6 +88,22 @@ def test_sources_aligned_to_each_other():
     assert after_a == pytest.approx(after_b, abs=1e-3)  # склейки не прыгают по цвету
     assert st["a"]["ev"] + c["a"]["ev"] == pytest.approx(st["b"]["ev"] + c["b"]["ev"], abs=1e-3)
     assert c["scr"]["skip"] == "screen" and c["scr"]["ev"] == 0
+
+
+def test_night_scene_untouched_and_not_averaged():
+    st = {"day": S(-0.5, 0.2), "night": S(-3.2, 0.46, 0.3, night=True)}
+    c = lk.plan_corrections(st, {"day": 1, "night": 1}, CFG)
+    assert c["night"] == {"ev": 0.0, "cast": 0.0, "tint": 0.0, "protect": False, "skip": None}
+    alone = lk.plan_corrections({"day": S(-0.5, 0.2)}, cfg=CFG)["day"]
+    assert c["day"] == alone  # ночь не тянет дневные куски к своей темноте
+
+
+def test_night_detected_in_summary():
+    dark = {"mean": 0.04, "shadows": 0.0, "highlights": 0.1, "clipped_pct": 0.0, "crushed_pct": 34.0,
+            "bright_pct": 0.1, "ev": -3.2, "cast": 0.4, "tint": 0.3}
+    s = lk.summarize([dark] * 3)
+    assert s["night"] and "ночная сцена" in s["verdict"]
+    assert not lk.summarize([dict(dark, ev=-1.0)] * 3)["night"]
 
 
 def test_limits_and_bright_object():

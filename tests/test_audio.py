@@ -112,3 +112,18 @@ def test_prepare_without_limiter_when_peaks_fit(monkeypatch):
         "input_i": "-18", "input_tp": "-9", "input_lra": "5", "input_thresh": "-28", "target_offset": "0"})
     af, _, _ = au.prepare(["-i", "x"], "", TARGET)
     assert "alimiter" not in af and af.startswith("loudnorm=")
+
+
+def test_prepare_limits_peaks_even_when_loudness_already_at_target(monkeypatch):
+    """Громкость у цели (−14.2), но пик +0.6 — без лимитера loudnorm уходит в dynamic."""
+    def fake_measure(args, chain, target, cwd=None):
+        if "alimiter" in chain:
+            return {"input_i": "-14.4", "input_tp": "-2.0", "input_lra": "12",
+                    "input_thresh": "-25", "target_offset": "0"}
+        return {"input_i": "-14.24", "input_tp": "0.6", "input_lra": "12",
+                "input_thresh": "-25", "target_offset": "0"}
+
+    monkeypatch.setattr(au, "measure", fake_measure)
+    af, _, measured = au.prepare(["-i", "x"], "", TARGET)
+    assert "alimiter" in af
+    assert float(measured["input_tp"]) <= TARGET["TP"]
